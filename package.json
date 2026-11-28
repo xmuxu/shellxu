@@ -67,6 +67,10 @@
     ],
     "extraFiles": [
       {
+        "from": "LICENSE",
+        "to": "LICENSE"
+      },
+      {
         "from": "assets/ShellXuAgent.cmd",
         "to": "ShellXuAgent.cmd"
       },
