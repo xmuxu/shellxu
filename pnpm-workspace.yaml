@@ -1,0 +1,10 @@
+allowBuilds:
+  '@serialport/bindings-cpp': false
+  cpu-features: false
+  electron-winstaller: false
+  esbuild: true
+  ssh2: false
+  electron: false
+  node-pty: true
+cacheDir: D:/ProgramFiles/ShellXuDev/pnpm-cache
+verifyDepsBeforeRun: false

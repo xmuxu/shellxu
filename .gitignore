@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-electron/
+release/
+test-results/
+playwright-report/
+*.log
+.env*
+.shellhub-data/
+.shellxu-data/
+ShellHubData/
+ShellXuData/

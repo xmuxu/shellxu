@@ -1,0 +1,580 @@
+import { randomUUID } from 'node:crypto';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, readFileSync, renameSync, writeFileSync, createWriteStream } from 'node:fs';
+import {
+  access,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
+import net, { type Server, type Socket } from 'node:net';
+import path from 'node:path';
+import type { SessionManager } from './sessions';
+import type {
+  AutomationRunEvent,
+  AutomationScriptInfo,
+  AutomationScriptLanguage,
+  SessionEvent,
+} from '../shared/model';
+
+const scriptNamePattern = /^[\p{L}\p{N}_ -]{1,60}$/u;
+const maxScriptBytes = 1024 * 1024;
+const scriptExtensions: Record<AutomationScriptLanguage, string> = {
+  powershell: '.ps1',
+};
+const scriptBootstrap = String.raw`
+$ErrorActionPreference = 'Stop'
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[Console]::OutputEncoding = $utf8
+$OutputEncoding = $utf8
+$pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', $env:SHELLXU_AUTOMATION_PIPE, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::None)
+$pipe.Connect(10000)
+$script:shxReader = [System.IO.StreamReader]::new($pipe, $utf8, $false, 1024, $true)
+$script:shxWriter = [System.IO.StreamWriter]::new($pipe, $utf8, 1024, $true)
+$script:shxWriter.AutoFlush = $true
+function SendCommand {
+  [CmdletBinding()]
+  param([Parameter(Mandatory = $true, Position = 0)][string]$Text)
+  $request = @{ text = $Text } | ConvertTo-Json -Compress
+  $script:shxWriter.WriteLine($request)
+  $replyText = $script:shxReader.ReadLine()
+  if ([string]::IsNullOrEmpty($replyText)) { throw 'ShellXu 发送通道已关闭' }
+  $reply = $replyText | ConvertFrom-Json
+  if (-not $reply.ok) { throw [string]$reply.error }
+}
+$exitCode = 0
+try {
+  . $env:SHELLXU_AUTOMATION_SCRIPT | Out-String -Stream | ForEach-Object { [Console]::WriteLine($_); [Console]::Out.Flush() }
+  if ($null -ne $LASTEXITCODE) { $exitCode = [int]$LASTEXITCODE }
+} catch {
+  [Console]::Error.WriteLine($_.ToString())
+  $exitCode = 1
+} finally {
+  if ($script:shxWriter) { $script:shxWriter.WriteLine('{"type":"done"}') }
+  if ($script:shxWriter) { $script:shxWriter.Dispose() }
+  if ($script:shxReader) { $script:shxReader.Dispose() }
+  if ($pipe) { $pipe.Dispose() }
+}
+exit $exitCode
+`;
+
+export function normalizeAutomationScriptName(input: string) {
+  const name = input
+    .trim()
+    .replace(/\.ps1$/i, '')
+    .trim();
+  if (!scriptNamePattern.test(name))
+    throw new Error('脚本名称仅支持中文、英文、数字、空格、连字符和下划线，最多 60 个字符');
+  return name;
+}
+
+export class AutomationScriptStore {
+  readonly directory: string;
+  private references: Record<string, string> = Object.create(null);
+  private readonly indexFile: string;
+  lastSaveDirectory = '';
+  constructor(dataDirectory: string) {
+    this.indexFile = path.join(dataDirectory, 'script-locations.json');
+    if (existsSync(this.indexFile)) {
+      const index = JSON.parse(readFileSync(this.indexFile, 'utf8'));
+      Object.assign(this.references, index.files);
+      this.lastSaveDirectory = index.lastSaveDirectory || '';
+    }
+    this.directory = path.join(dataDirectory, 'scripts');
+  }
+  private file(name: string, language: AutomationScriptLanguage) {
+    if (this.references[name]) return this.references[name];
+    return path.join(
+      this.directory,
+      `${normalizeAutomationScriptName(name)}${scriptExtensions[language]}`,
+    );
+  }
+  async list(): Promise<AutomationScriptInfo[]> {
+    await mkdir(this.directory, { recursive: true });
+    const files = await readdir(this.directory, { withFileTypes: true });
+    const scripts: AutomationScriptInfo[] = [];
+    for (const entry of files) {
+      if (!entry.isFile()) continue;
+      try {
+        const extension = path.extname(entry.name).toLowerCase();
+        if (extension !== '.ps1') continue;
+        const language = 'powershell' as const;
+        const name = normalizeAutomationScriptName(path.basename(entry.name));
+        const details = await stat(path.join(this.directory, entry.name));
+        scripts.push({ name, language, updatedAt: details.mtimeMs });
+      } catch {
+        // Ignore scripts with names that cannot safely be addressed by the UI.
+      }
+    }
+    for (const [name, file] of Object.entries(this.references)) {
+      scripts.push({
+        name,
+        language: 'powershell',
+        updatedAt: (await stat(file).catch(() => undefined))?.mtimeMs || 0,
+      });
+    }
+    return scripts.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  }
+  async read(name: string, language: AutomationScriptLanguage = 'powershell') {
+    const content = await readFile(this.file(name, language), 'utf8');
+    return content.replace(/^\uFEFF/, '');
+  }
+  async save(name: string, content: string, language: AutomationScriptLanguage = 'powershell') {
+    const file = this.file(name, language);
+    if (Buffer.byteLength(content, 'utf8') > maxScriptBytes)
+      throw new Error('脚本文件不能超过 1 MB');
+    await mkdir(this.directory, { recursive: true });
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    await writeFile(temporary, `\uFEFF${content}`, { encoding: 'utf8', mode: 0o600 });
+    await rename(temporary, file);
+    return (await this.list()).find(
+      (script) =>
+        script.name === normalizeAutomationScriptName(name) && script.language === language,
+    )!;
+  }
+  private persistLocations() {
+    const tmp = this.indexFile + '.tmp';
+    writeFileSync(
+      tmp,
+      JSON.stringify({ files: this.references, lastSaveDirectory: this.lastSaveDirectory }),
+    );
+    renameSync(tmp, this.indexFile);
+  }
+  async saveAs(file: string, content: string) {
+    if (path.extname(file).toLowerCase() !== '.ps1') throw new Error('请选择 .ps1 文件');
+    if (Buffer.byteLength(content) > maxScriptBytes) throw new Error('脚本文件不能超过 1 MB');
+    const tmp = file + '.' + randomUUID() + '.tmp';
+    await writeFile(tmp, '\uFEFF' + content, 'utf8');
+    await rename(tmp, file);
+    const script = await this.importFile(file);
+    this.lastSaveDirectory = path.dirname(file);
+    this.persistLocations();
+    return script;
+  }
+  async importFile(source: string) {
+    const extension = path.extname(source).toLowerCase();
+    if (extension !== '.ps1') throw new Error('仅支持导入 .ps1 PowerShell 脚本');
+    const language: AutomationScriptLanguage = 'powershell';
+    const original =
+      path
+        .basename(source, extension)
+        .replace(/[^\p{L}\p{N}_ -]/gu, '_')
+        .slice(0, 55)
+        .trim() || '脚本';
+    const content = (await readFile(source, 'utf8')).replace(/^\uFEFF/, '');
+    if (Buffer.byteLength(content) > maxScriptBytes) throw new Error('脚本文件不能超过 1 MB');
+    const known = (await this.list()).find(
+      (item) => this.file(item.name, language).toLowerCase() === source.toLowerCase(),
+    );
+    if (known) return { name: known.name, language, content };
+    const existing = new Set(
+      (await this.list())
+        .filter((script) => script.language === language)
+        .map((script) => script.name.toLocaleLowerCase()),
+    );
+    let name = original;
+    for (let suffix = 2; existing.has(name.toLocaleLowerCase()); suffix++) {
+      try {
+        name = normalizeAutomationScriptName(`${original}-${suffix}`);
+      } catch {
+        name = normalizeAutomationScriptName(`${original.slice(0, 52)}-${suffix}`);
+      }
+    }
+    this.references[name] = source;
+    this.persistLocations();
+    return { name, language, content };
+  }
+  scriptPath(name: string, language: AutomationScriptLanguage = 'powershell') {
+    return this.file(name, language);
+  }
+}
+
+type ActiveRun = {
+  id: string;
+  scriptName: string;
+  sessionId: string;
+  sessionName: string;
+  intervalMs: number;
+  logPath: string;
+  child: ChildProcess;
+  server: Server;
+  socket?: Socket;
+  stopping?: string;
+  failure?: boolean;
+  scriptDone: boolean;
+  childExited: boolean;
+  socketCloseTimer?: ReturnType<typeof setTimeout>;
+  finished: boolean;
+  lastSentAt: number;
+  log?: ReturnType<typeof createWriteStream>;
+  requestQueue: Promise<void>;
+  bootstrapPath: string;
+  cancelDelay?: () => void;
+  outputBuffer: string;
+  outputCursor: number;
+};
+
+export class AutomationScriptRunner {
+  isBusy(sessionId: string) {
+    return (
+      this.startingSessions.has(sessionId) ||
+      [...this.active.values()].some((run) => run.sessionId === sessionId && !run.finished)
+    );
+  }
+  private active = new Map<string, ActiveRun>();
+  private startingSessions = new Set<string>();
+  private scripts: AutomationScriptStore;
+  private logsDirectory: string;
+  constructor(
+    dataDirectory: string,
+    private sessions: SessionManager,
+    private emit: (event: AutomationRunEvent) => void,
+  ) {
+    this.scripts = new AutomationScriptStore(dataDirectory);
+    this.logsDirectory = path.join(dataDirectory, 'script-logs');
+  }
+  get scriptStore() {
+    return this.scripts;
+  }
+  snapshot() {
+    return [...this.active.values()]
+      .filter((run) => !run.finished)
+      .map((run) => ({
+        runId: run.id,
+        scriptName: run.scriptName,
+        sessionId: run.sessionId,
+        sessionName: run.sessionName,
+        logPath: run.logPath,
+        output: run.outputBuffer,
+        outputCursor: run.outputCursor,
+      }));
+  }
+  private output(run: ActiveRun, source: 'script' | 'error' | 'sent' | 'session', text: string) {
+    if (!text) return;
+    // Keep the audit record, but only script stdout/stderr belongs in the UI.
+    const timestamp = new Date().toISOString();
+    if (source === 'session' || source === 'sent') return;
+    run.log?.write(`[${timestamp}] [${source}] ${text}${text.endsWith('\n') ? '' : '\n'}`);
+    run.outputBuffer = (run.outputBuffer + text).slice(-100_000);
+    run.outputCursor += text.length;
+    this.emit({
+      type: 'output',
+      runId: run.id,
+      scriptName: run.scriptName,
+      sessionName: run.sessionName,
+      source,
+      text,
+      outputCursor: run.outputCursor,
+    });
+  }
+  handleSessionEvent(event: SessionEvent) {
+    for (const run of this.active.values()) {
+      if (run.finished) continue;
+      if (event.type === 'state' && event.session.id === run.sessionId) {
+        if (event.session.state !== 'connected')
+          void this.stop(run.id, '目标会话已断开，脚本已停止');
+      }
+    }
+  }
+  async start(
+    name: string,
+    language: AutomationScriptLanguage,
+    sessionId: string,
+    intervalMs: number,
+    sessionLabel?: string,
+    saveOutput = false,
+  ) {
+    if (
+      this.startingSessions.has(sessionId) ||
+      [...this.active.values()].some((run) => run.sessionId === sessionId && !run.finished)
+    )
+      throw new Error('此会话已有自动化脚本在后台运行；请先停止该脚本');
+    this.startingSessions.add(sessionId);
+    try {
+      return await this.startRun(name, language, sessionId, intervalMs, sessionLabel, saveOutput);
+    } finally {
+      this.startingSessions.delete(sessionId);
+    }
+  }
+  renameSessionLabel(sessionId: string, sessionName: string) {
+    for (const run of this.active.values()) {
+      if (run.finished || run.sessionId !== sessionId) continue;
+      run.sessionName = sessionName;
+      this.emit({ type: 'renamed', runId: run.id, sessionName });
+    }
+  }
+  private async startRun(
+    name: string,
+    language: AutomationScriptLanguage,
+    sessionId: string,
+    intervalMs: number,
+    sessionLabel?: string,
+    saveOutput = false,
+  ) {
+    const scriptName = normalizeAutomationScriptName(name);
+    this.sessions.assertInputAllowed(sessionId);
+    const target = this.sessions.view(sessionId);
+    if (target.state !== 'connected') throw new Error('目标会话当前未连接');
+    if (target.profile.kind !== 'serial' && target.profile.kind !== 'ssh')
+      throw new Error('自动化脚本仅支持 SSH 和串口会话');
+    const defaultSessionName =
+      target.profile.kind === 'serial' &&
+      target.profile.name.toLocaleLowerCase() !== target.profile.path.toLocaleLowerCase()
+        ? `${target.profile.name} · ${target.profile.path}`
+        : target.profile.name;
+    const sessionName = sessionLabel || defaultSessionName;
+    const interval = Math.max(0, Math.min(60000, Math.trunc(intervalMs)));
+    const scriptPath = this.scripts.scriptPath(scriptName, language);
+    await access(scriptPath);
+    await mkdir(this.logsDirectory, { recursive: true });
+    const id = randomUUID();
+    const pipeName = `ShellXuAutomation-${id.replaceAll('-', '')}`;
+    const pipePath = `\\\\.\\pipe\\${pipeName}`;
+    const server = net.createServer();
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(pipePath, () => {
+        server.removeListener('error', reject);
+        resolve();
+      });
+    });
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const logPath = saveOutput
+      ? path.join(this.logsDirectory, `${scriptName}-${timestamp}-${id.slice(0, 8)}.log`)
+      : '';
+    const bootstrapPath = path.join(
+      this.logsDirectory,
+      `.runner-${id}${scriptExtensions[language]}`,
+    );
+    await writeFile(bootstrapPath, `\uFEFF${scriptBootstrap}`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    const log = saveOutput
+      ? createWriteStream(logPath, { encoding: 'utf8', flags: 'wx' })
+      : undefined;
+    const executable = path.join(
+      process.env.SystemRoot || 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    );
+    const child = spawn(
+      executable,
+      [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        bootstrapPath,
+      ],
+      {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          SHELLXU_AUTOMATION_PIPE: pipeName,
+          SHELLXU_AUTOMATION_SCRIPT: scriptPath,
+        },
+      },
+    );
+    const run: ActiveRun = {
+      id,
+      scriptName,
+      sessionId,
+      sessionName,
+      intervalMs: interval,
+      logPath,
+      child,
+      server,
+      scriptDone: false,
+      childExited: false,
+      finished: false,
+      lastSentAt: 0,
+      log,
+      requestQueue: Promise.resolve(),
+      bootstrapPath,
+      outputBuffer: '',
+      outputCursor: 0,
+    };
+    this.active.set(id, run);
+    log?.on('error', (error) => {
+      if (!run.finished) void this.fail(run, `执行记录写入失败：${error.message}`);
+    });
+    server.on('connection', (socket) => {
+      if (run.socket || run.finished) {
+        socket.destroy();
+        return;
+      }
+      run.socket = socket;
+      socket.setEncoding('utf8');
+      let pending = '';
+      socket.on('data', (chunk: string) => {
+        pending += chunk;
+        if (pending.length > 1024 * 1024) {
+          void this.fail(run, '脚本发送请求超出大小限制');
+          return;
+        }
+        let end;
+        while ((end = pending.indexOf('\n')) >= 0) {
+          const line = pending.slice(0, end).trim();
+          pending = pending.slice(end + 1);
+          run.requestQueue = run.requestQueue.then(() => this.processRequest(run, socket, line));
+        }
+      });
+      socket.on('error', (error) => {
+        if (!run.finished && !run.stopping)
+          void this.fail(run, `脚本发送通道错误：${error.message}`);
+      });
+      socket.on('close', () => {
+        if (!run.finished && !run.stopping && !run.scriptDone && !run.childExited) {
+          run.socketCloseTimer = setTimeout(() => {
+            if (!run.finished && !run.stopping && !run.scriptDone && !run.childExited)
+              void this.fail(run, '脚本发送通道已意外关闭');
+          }, 250);
+        }
+      });
+    });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (text: string) => this.output(run, 'script', text));
+    child.stderr.on('data', (text: string) => this.output(run, 'error', text));
+    child.on(
+      'error',
+      (error) => void this.fail(run, `无法启动 Windows PowerShell：${error.message}`),
+    );
+    child.on('exit', () => {
+      run.childExited = true;
+      if (run.socketCloseTimer) clearTimeout(run.socketCloseTimer);
+    });
+    child.on('close', (code) => {
+      const status = run.failure
+        ? 'failed'
+        : run.stopping
+          ? 'stopped'
+          : code === 0
+            ? 'completed'
+            : 'failed';
+      void this.finish(
+        run,
+        status,
+        run.stopping || (code === 0 ? '脚本运行完成' : `PowerShell 退出码：${code}`),
+        code ?? undefined,
+      );
+    });
+    this.emit({
+      type: 'started',
+      runId: id,
+      scriptName,
+      sessionId,
+      sessionName,
+      logPath,
+    });
+    log?.write(
+      `[${new Date().toISOString()}] [start] ${scriptName} -> ${sessionName}, 间隔 ${interval} ms\n`,
+    );
+    return id;
+  }
+  private async processRequest(run: ActiveRun, socket: Socket, line: string) {
+    let text = '';
+    try {
+      if (run.finished || run.stopping) throw new Error(run.stopping || '脚本已停止');
+      const request = JSON.parse(line) as { type?: unknown; text?: unknown };
+      if (request.type === 'done') {
+        run.scriptDone = true;
+        return;
+      }
+      if (typeof request.text !== 'string' || request.text.length > 65536)
+        throw new Error('发送命令无效或超过 64 KB');
+      if (run.lastSentAt && run.intervalMs) {
+        const remaining = run.intervalMs - (Date.now() - run.lastSentAt);
+        if (remaining > 0)
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+              run.cancelDelay = undefined;
+              resolve();
+            }, remaining);
+            run.cancelDelay = () => {
+              clearTimeout(timer);
+              run.cancelDelay = undefined;
+              resolve();
+            };
+          });
+      }
+      if (run.finished || run.stopping) throw new Error(run.stopping || '脚本已停止');
+      const target = this.sessions.view(run.sessionId);
+      if (target.state !== 'connected') throw new Error('目标会话已断开，脚本已停止');
+      text = request.text;
+      await this.sessions.write(run.sessionId, text + '\r');
+      if (this.sessions.view(run.sessionId).state !== 'connected')
+        throw new Error('目标会话已断开，脚本已停止');
+      run.lastSentAt = Date.now();
+      this.output(run, 'sent', text);
+      socket.write(`${JSON.stringify({ ok: true })}\n`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      socket.write(`${JSON.stringify({ ok: false, error: message })}\n`);
+      await this.fail(run, message);
+    }
+  }
+  private async fail(run: ActiveRun, message: string) {
+    if (run.finished || run.stopping) return;
+    run.stopping = message;
+    run.failure = true;
+    run.cancelDelay?.();
+    this.output(run, 'error', message);
+    run.child.kill();
+  }
+  async stop(id: string, message = '用户停止了脚本') {
+    const run = this.active.get(id);
+    if (!run || run.id !== id || run.finished || run.stopping) return;
+    run.stopping = message;
+    run.cancelDelay?.();
+    run.child.kill();
+  }
+  async stopAll() {
+    const runs = [...this.active.values()].filter((run) => !run.finished);
+    await Promise.all(
+      runs.map(async (run) => {
+        await this.stop(run.id, 'ShellXu 正在退出，脚本已停止');
+        if (run.finished) return;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 2000);
+          run.child.once('close', () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      }),
+    );
+  }
+  private async finish(
+    run: ActiveRun,
+    status: 'completed' | 'stopped' | 'failed',
+    message: string,
+    exitCode?: number,
+  ) {
+    if (run.finished) return;
+    run.finished = true;
+    if (run.socketCloseTimer) clearTimeout(run.socketCloseTimer);
+    run.cancelDelay?.();
+    run.socket?.destroy();
+    run.server.close();
+    run.log?.end(`[${new Date().toISOString()}] [${status}] ${message}\n`);
+    if (run.log && !run.log.writableFinished && !run.log.destroyed)
+      await new Promise<void>((resolve) => {
+        run.log!.once('finish', resolve);
+        run.log!.once('close', resolve);
+      });
+    await unlink(run.bootstrapPath).catch(() => {});
+    this.active.delete(run.id);
+    this.emit({ type: 'finished', runId: run.id, status, message, exitCode });
+  }
+}
