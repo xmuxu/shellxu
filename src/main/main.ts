@@ -9,19 +9,26 @@ import {
 } from 'electron';
 import path from 'node:path';
 import { cpSync, existsSync, mkdirSync } from 'node:fs';
-import { access, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { ConfigStore } from './store';
 import { WindowsCredentialVault } from './credentials';
 import { SessionManager } from './sessions';
 import { TransportRegistry } from './transports/types';
-import { portableConfigSchema, profileSchema, settingsSchema } from '../shared/model';
+import {
+  automationScriptLanguageSchema,
+  automationScriptTypes,
+  portableConfigSchema,
+  profileSchema,
+  settingsSchema,
+} from '../shared/model';
 import { sessionLogFilename } from './logger';
 import { detectLocalShells } from './localShells';
 import { CommandHistoryStore, WindowsHistoryProtector } from './history';
 import { LocalEnvironmentStore } from './localEnvironment';
-import { AutomationScriptRunner } from './automation';
+import { AutomationScriptRunner, normalizeAutomationScriptName } from './automation';
+import { findAutomationPython, inspectPython } from './automationPython';
 import { AgentServer } from './agentServer';
 import { SessionEventBatcher } from './sessionEventBatcher';
 
@@ -221,9 +228,16 @@ async function main() {
     },
     history,
   );
-  automationRunner = new AutomationScriptRunner(dataDirectory, manager, (event) => {
-    if (!window.isDestroyed()) window.webContents.send('automation:event', event);
-  });
+  const resolvePython = () =>
+    findAutomationPython(store.snapshot().settings.automationPythonExecutable);
+  automationRunner = new AutomationScriptRunner(
+    dataDirectory,
+    manager,
+    (event) => {
+      if (!window.isDestroyed()) window.webContents.send('automation:event', event);
+    },
+    resolvePython,
+  );
   agentServer = new AgentServer(
     dataDirectory,
     manager,
@@ -289,7 +303,7 @@ async function main() {
             ? { ...profile, environment: {} }
             : profile,
       ),
-      settings: snapshot.settings,
+      settings: { ...snapshot.settings, automationPythonExecutable: '' },
     });
     const result = await dialog.showSaveDialog(window, {
       title: '导出 ShellXu 配置',
@@ -329,7 +343,10 @@ async function main() {
           ? { ...profile, environment: {} }
           : profile,
     );
-    const snapshot = await store.importPortable(importedProfiles, portable.settings);
+    const snapshot = await store.importPortable(importedProfiles, {
+      ...portable.settings,
+      automationPythonExecutable: store.snapshot().settings.automationPythonExecutable,
+    });
     for (const profile of importedProfiles) {
       if (profile.kind === 'local') await localEnvironments.set(profile.id, {});
     }
@@ -459,15 +476,42 @@ async function main() {
   handle('serial:ports', async () => (await import('serialport')).SerialPort.list());
   handle('local:shells', () => detectLocalShells());
   handle('automation:list', () => automationRunner!.scriptStore.list());
+  handle('automation:pick-output-directory', async () => {
+    const defaultDirectory = automationRunner!.logsDirectory;
+    const savedDirectory = store.snapshot().settings.automationOutputDirectory;
+    const savedAvailable =
+      path.isAbsolute(savedDirectory) &&
+      (await stat(savedDirectory).catch(() => undefined))?.isDirectory();
+    if (!savedAvailable) await mkdir(defaultDirectory, { recursive: true });
+    const result = await dialog.showOpenDialog(window, {
+      title: '选择自动化脚本运行输出保存目录',
+      defaultPath: savedAvailable ? savedDirectory : defaultDirectory,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0]) return undefined;
+    const selected = path.resolve(result.filePaths[0]);
+    // An empty setting means the default follows this ShellXu data directory.
+    return { directory: selected.toLowerCase() === defaultDirectory.toLowerCase() ? '' : selected };
+  });
+  handle('automation:python-status', () => resolvePython());
+  handle('automation:pick-python', async () => {
+    const result = await dialog.showOpenDialog(window, {
+      title: '选择本机 Python 解释器',
+      properties: ['openFile'],
+      filters: [{ name: 'Python 解释器', extensions: ['exe'] }],
+      defaultPath: store.snapshot().settings.automationPythonExecutable || undefined,
+    });
+    if (!result.canceled && result.filePaths[0]) return inspectPython(result.filePaths[0]);
+  });
   handle('automation:read', (name, language) =>
     automationRunner!.scriptStore.read(
       z.string().min(1).max(100).parse(name),
-      z.literal('powershell').parse(language),
+      automationScriptLanguageSchema.parse(language),
     ),
   );
   handle('automation:confirm-overwrite', async (name, language) => {
     const scriptName = z.string().min(1).max(100).parse(name);
-    const scriptLanguage = z.literal('powershell').parse(language);
+    const scriptLanguage = automationScriptLanguageSchema.parse(language);
     const existing = (await automationRunner!.scriptStore.list()).some(
       (script) =>
         script.language === scriptLanguage &&
@@ -477,7 +521,7 @@ async function main() {
     const confirmation = await dialog.showMessageBox(window, {
       type: 'warning',
       title: '覆盖已有脚本？',
-      message: `“${scriptName}.ps1”已存在，是否覆盖？`,
+      message: `“${scriptName}${automationScriptTypes[scriptLanguage].extension}”已存在，是否覆盖？`,
       detail: '覆盖后无法恢复原脚本。',
       buttons: ['取消', '覆盖'],
       defaultId: 0,
@@ -493,46 +537,51 @@ async function main() {
           .string()
           .max(1024 * 1024)
           .parse(content),
-        z.literal('powershell').parse(language),
+        automationScriptLanguageSchema.parse(language),
       )
       .then(() => automationRunner!.scriptStore.list()),
   );
-  handle('automation:save-as', async (name, content) => {
+  handle('automation:save-as', async (name, content, language) => {
     const store = automationRunner!.scriptStore;
-    const filename = path.basename(z.string().parse(name)).replace(/\.ps1$/i, '') + '.ps1';
+    const scriptLanguage = automationScriptLanguageSchema.default('powershell').parse(language);
+    const { extension, label } = automationScriptTypes[scriptLanguage];
+    const filename = normalizeAutomationScriptName(z.string().max(100).parse(name)) + extension;
     const result = await dialog.showSaveDialog(window, {
       title: '另存为脚本',
       defaultPath: path.join(store.lastSaveDirectory || app.getPath('documents'), filename),
-      filters: [{ name: 'PowerShell', extensions: ['ps1'] }],
+      filters: [{ name: label, extensions: [extension.slice(1)] }],
+      properties: ['showOverwriteConfirmation'],
     });
     if (!result.canceled && result.filePath)
-      return store.saveAs(result.filePath, z.string().parse(content));
+      return store.saveAs(result.filePath, z.string().parse(content), scriptLanguage);
   });
   handle('automation:import', async () => {
     const result = await dialog.showOpenDialog(window, {
       title: '导入自动化脚本',
       properties: ['openFile'],
-      filters: [{ name: 'PowerShell 脚本', extensions: ['ps1'] }],
+      filters: [{ name: '自动化脚本', extensions: ['ps1', 'py'] }],
     });
     if (result.canceled || !result.filePaths[0]) return undefined;
     return automationRunner!.scriptStore.importFile(result.filePaths[0]);
   });
-  handle('automation:run', async (name, language, sessionId, intervalMs, saveOutput) => {
+  handle('automation:run', async (name, language, sessionId, intervalMs) => {
     const scriptName = z.string().min(1).max(100).parse(name);
-    const scriptLanguage = z.literal('powershell').parse(language);
+    const scriptLanguage = automationScriptLanguageSchema.parse(language);
     const targetId = idSchema.parse(sessionId);
     const delay = z.number().int().min(0).max(60000).parse(intervalMs);
     const target = manager.view(targetId);
     if (target.state !== 'connected') throw new Error('目标会话当前未连接');
     if (target.profile.kind !== 'ssh' && target.profile.kind !== 'serial')
       throw new Error('自动化脚本仅支持 SSH 和串口会话');
+    const { automationSaveOutput, automationOutputDirectory } = store.snapshot().settings;
     return automationRunner!.start(
       scriptName,
       scriptLanguage,
       targetId,
       delay,
       manager.label(targetId),
-      z.boolean().default(false).parse(saveOutput),
+      automationSaveOutput,
+      automationOutputDirectory,
     );
   });
   handle('automation:stop', (runId) => automationRunner!.stop(z.string().uuid().parse(runId)));

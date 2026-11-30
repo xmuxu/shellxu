@@ -32,5 +32,6 @@ export const agentMethods = [
   'get_serial_status',
   'mark_debug_log',
   'reconnect_serial',
+  'reboot_into_uboot',
 ] as const;
 export type AgentMethod = (typeof agentMethods)[number];

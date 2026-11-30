@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, readdir, rename } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { AutomationScriptStore, normalizeAutomationScriptName } from '../src/main/automation';
 import { AutomationScriptRunner } from '../src/main/automation';
-import { serialProfile } from './helpers';
+import { inspectPython } from '../src/main/automationPython';
+import { serialProfile, testDirectory } from './helpers';
 import type { SessionManager } from '../src/main/sessions';
 import type { SessionView } from '../src/shared/model';
 import { until } from './ssh-server';
@@ -119,20 +120,141 @@ test('导入重名脚本会采用新名称，不覆盖已有脚本', async () =>
   assert.match(await readFile(copy, 'utf8'), /echo copy/);
 });
 
-test('仅识别和导入 PowerShell 脚本，忽略旧 Python 脚本', async () => {
+test('同名 Python 与 PowerShell 脚本可独立保存、导入和恢复', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'shellxu-automation-languages-'));
   const store = new AutomationScriptStore(directory);
-  await store.save('保留脚本', 'Write-Output "PS"');
-  await writeFile(path.join(store.directory, '旧脚本.py'), 'print("legacy")', 'utf8');
-  assert.deepEqual(
-    (await store.list()).map(({ name }) => name),
-    ['保留脚本'],
+  const name = '巡检';
+  await store.save(name, 'Write-Output "PS"');
+  const source = path.join(directory, name + '.PY');
+  await writeFile(source, 'print("中文")', 'utf8');
+  assert.deepEqual(await store.importFile(source), {
+    name,
+    language: 'python',
+    content: 'print("中文")',
+  });
+  const reopened = new AutomationScriptStore(directory);
+  assert.equal((await reopened.list()).length, 2);
+  assert.equal(await reopened.read(name, 'powershell'), 'Write-Output "PS"');
+  await reopened.save(name, 'print("更新")', 'python');
+  assert.equal(await readFile(source, 'utf8'), 'print("更新")');
+  assert.equal(await reopened.read(name, 'powershell'), 'Write-Output "PS"');
+  assert.equal(
+    (await reopened.saveAs(path.join(directory, '另存.py'), 'print(1)', 'python')).name,
+    '另存',
   );
-  await assert.rejects(
-    store.importFile(path.join(store.directory, '旧脚本.py')),
-    /仅支持导入 \.ps1/,
+  await assert.rejects(reopened.saveAs(path.join(directory, 'wrong.ps1'), '', 'python'), /\.py/);
+  const moved = path.join(directory, 'moved.py');
+  await rename(source, moved);
+  assert.ok(
+    !(await reopened.list()).some((script) => script.name === name && script.language === 'python'),
   );
+  await assert.rejects(reopened.read(name, 'python'), /脚本文件已移走/);
+  await rename(moved, source);
+  assert.ok(
+    (await reopened.list()).some((script) => script.name === name && script.language === 'python'),
+  );
+  assert.equal((await reopened.importFile(source)).name, name);
 });
+
+for (const [key, version] of [
+  ['SHELLXU_TEST_PYTHON_37', '3.7'],
+  ['SHELLXU_TEST_PYTHON_314', '3.14'],
+]) {
+  test(
+    `Python ${version} 实际运行、串口间隔、异常退出及定向停止`,
+    {
+      skip: !process.env[key] || process.platform !== 'win32',
+      timeout: 20000,
+    },
+    async () => {
+      const runtime = await inspectPython(process.env[key]!);
+      assert.equal(runtime.version.split('.').slice(0, 2).join('.'), version);
+      const parent = await testDirectory('shellxu-python-');
+      const directory = path.join(parent, '中文 脚本目录');
+      await mkdir(directory);
+      const session = { id: 'python-session', profile: serialProfile(), state: 'connected' };
+      const sent: Array<{ text: string; at: number }> = [];
+      const manager = {
+        assertInputAllowed() {},
+        view: () => session,
+        write: async (id: string, text: string) => {
+          assert.equal(id, session.id);
+          sent.push({ text, at: Date.now() });
+        },
+      } as unknown as SessionManager;
+      const events: import('../src/shared/model').AutomationRunEvent[] = [];
+      const runner = new AutomationScriptRunner(
+        directory,
+        manager,
+        (event) => events.push(event),
+        async () => runtime,
+      );
+      const finished = async (id: string) => {
+        const find = () =>
+          events.find(
+            (event): event is Extract<typeof event, { type: 'finished' }> =>
+              event.type === 'finished' && event.runId === id,
+          );
+        await until(() => Boolean(find()), JSON.stringify(events));
+        return find()!;
+      };
+      const save = (content: string) => runner.scriptStore.save('中文 脚本', content, 'python');
+      const start = (interval = 0) =>
+        runner.start('中文 脚本', 'python', session.id, interval, undefined, true);
+      try {
+        await save(
+          'print("开始中文")\nSendCommand("状态一")\nSendCommand("状态二")\nprint("结束中文")',
+        );
+        const id = await start(180);
+        await until(() => sent.length === 1);
+        assert.ok(
+          events.some((event) => event.type === 'output' && event.text.includes('开始中文')),
+        );
+        assert.ok(runner.snapshot().some((run) => run.runId === id));
+        assert.equal((await finished(id))?.status, 'completed', JSON.stringify(events));
+        assert.deepEqual(
+          sent.map(({ text }) => text),
+          ['状态一\r', '状态二\r'],
+        );
+        assert.ok(sent[1].at - sent[0].at >= 165);
+        const run = events.find((event) => event.type === 'started' && event.runId === id);
+        if (run?.type !== 'started') throw new Error('未找到脚本日志');
+        assert.match(await readFile(run.logPath, 'utf8'), /结束中文/);
+        await save('raise ValueError("Python 异常")');
+        const failing = await start();
+        assert.equal((await finished(failing))?.exitCode, 1);
+        assert.ok(
+          events.some(
+            (event) =>
+              event.type === 'output' &&
+              event.runId === failing &&
+              event.text.includes('Python 异常'),
+          ),
+        );
+        await save(
+          'from time import sleep\nSendCommand("用户停止")\nsleep(30)\nSendCommand("不应发送")',
+        );
+        const stopping = await start();
+        await until(() => sent.some((item) => item.text === '用户停止\r'));
+        await runner.stop(stopping);
+        assert.equal((await finished(stopping))?.status, 'stopped');
+        await save(
+          'from time import sleep\nSendCommand("断线停止")\nsleep(30)\nSendCommand("不应发送")',
+        );
+        const disconnecting = await start();
+        await until(() => sent.some((item) => item.text === '断线停止\r'));
+        runner.handleSessionEvent({
+          type: 'state',
+          session: { ...session, state: 'disconnected' } as SessionView,
+        });
+        assert.equal((await finished(disconnecting))?.status, 'stopped');
+        assert.ok(!sent.some((item) => item.text.includes('不应发送')));
+      } finally {
+        await runner.stopAll();
+      }
+    },
+  );
+}
 test(
   'Windows PowerShell 可通过本地 IPC 按间隔向选定串口会话循环发送命令',
   { skip: process.platform !== 'win32', timeout: 20000 },

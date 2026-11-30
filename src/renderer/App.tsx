@@ -2858,6 +2858,17 @@ export default function App() {
           <AutomationDialog
             lastScript={settings.automationLastScript}
             onLastScriptChange={(value) => saveSettingsPatch({ automationLastScript: value })}
+            saveOutput={settings.automationSaveOutput}
+            onOutputSettingsChange={(enabled, directory) =>
+              saveSettingsPatch({
+                automationSaveOutput: enabled,
+                ...(directory === undefined ? {} : { automationOutputDirectory: directory }),
+              })
+            }
+            pythonExecutable={settings.automationPythonExecutable}
+            onPythonExecutableChange={(value) =>
+              saveSettingsPatch({ automationPythonExecutable: value })
+            }
             minimumCommandIntervalMs={settings.automationCommandIntervalMs}
             onMinimumCommandIntervalChange={(value) =>
               saveSettingsPatch({ automationCommandIntervalMs: value })

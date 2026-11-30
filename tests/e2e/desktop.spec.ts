@@ -1,6 +1,6 @@
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
 import path from 'node:path';
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, utimes, writeFile } from 'node:fs/promises';
 import { startSshServer } from '../ssh-server';
 
 async function launch(directory?: string, development = false) {
@@ -213,22 +213,196 @@ test('自动化脚本实时跟随输出、可选保存且重启记住最后脚�
     expect(
       (await readdir(path.join(data, 'script-logs'))).filter((file) => file.endsWith('.log')),
     ).toEqual([]);
-    await dialog().getByLabel('保存运行输出').check();
+    const customLogs = path.join(data, '自定义 运行输出');
+    await mkdir(customLogs);
+    await app.evaluate(({ dialog }, directory) => {
+      const defaults: Array<string | undefined> = [];
+      (globalThis as any).__automationOutputPickerDefaults = defaults;
+      dialog.showOpenDialog = async (windowOrOptions, options?) => {
+        defaults.push(
+          ((options ?? windowOrOptions) as import('electron').OpenDialogOptions).defaultPath,
+        );
+        return defaults.length === 1
+          ? { canceled: true, filePaths: [] }
+          : { canceled: false, filePaths: [directory] };
+      };
+    }, customLogs);
+    const saveOutput = dialog().getByLabel('保存运行输出');
+    await saveOutput.click();
+    await expect
+      .poll(() => app.evaluate(() => (globalThis as any).__automationOutputPickerDefaults.length))
+      .toBe(1);
+    await expect(saveOutput).not.toBeChecked();
+    await saveOutput.click();
+    await expect(saveOutput).toBeChecked();
+    expect(await app.evaluate(() => (globalThis as any).__automationOutputPickerDefaults)).toEqual([
+      path.join(data, 'script-logs'),
+      path.join(data, 'script-logs'),
+    ]);
     await dialog().getByRole('button', { name: '运行', exact: true }).click();
     await expect(output).not.toContainText('结束');
     await expect
-      .poll(
-        async () =>
-          (await readdir(path.join(data, 'script-logs'))).filter((file) => file.endsWith('.log'))
-            .length,
-      )
+      .poll(async () => (await readdir(customLogs)).filter((file) => file.endsWith('.log')).length)
       .toBe(1);
     await expect(output).toContainText('结束');
+    await dialog().getByRole('button', { name: '运行', exact: true }).click();
+    await expect
+      .poll(async () => (await readdir(customLogs)).filter((file) => file.endsWith('.log')).length)
+      .toBe(2);
+    await expect(output).toContainText('结束');
+    const exportPath = path.join(data, 'automation-export.json');
+    await dialog().getByLabel('关闭自动化脚本').click();
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, exportPath);
+    await page.locator('.app-menu-bar').getByRole('button', { name: '会话', exact: true }).click();
+    await page.getByRole('button', { name: '导出配置', exact: true }).click();
+    await expect(page.locator('.toast')).toContainText('配置已导出');
+    const exported = JSON.parse(await readFile(exportPath, 'utf8'));
+    expect(exported.settings).toMatchObject({
+      automationSaveOutput: true,
+      automationOutputDirectory: customLogs,
+    });
     await safeClose(app);
     ({ app, page } = await launch(data));
     await openAutomation();
     await expect(dialog().getByLabel('脚本列表')).toHaveValue('ZZZ');
+    await expect(dialog().getByLabel('保存运行输出')).toBeChecked();
+    await dialog().getByLabel('保存运行输出').uncheck();
     await expect(dialog().getByLabel('保存运行输出')).not.toBeChecked();
+    await dialog().getByLabel('关闭自动化脚本').click();
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+    }, exportPath);
+    await page.locator('.app-menu-bar').getByRole('button', { name: '会话', exact: true }).click();
+    await page.getByRole('button', { name: '导入配置', exact: true }).click();
+    await expect(page.locator('.toast')).toContainText('配置已导入');
+    await openAutomation();
+    await expect(dialog().getByLabel('保存运行输出')).toBeChecked();
+  } finally {
+    await safeClose(app);
+    await server.close();
+  }
+});
+
+test('脚本下拉最多 30 项，失效路径隐藏，Python 检测失败醒目显示', async () => {
+  const root = path.join(process.cwd(), 'test-results', 'desktop');
+  await mkdir(root, { recursive: true });
+  const data = await mkdtemp(path.join(root, 'script-options-'));
+  const scripts = path.join(data, 'scripts');
+  await mkdir(scripts);
+  for (let i = 1; i <= 32; i++) {
+    const file = path.join(scripts, `script-${i}.ps1`);
+    await writeFile(file, 'Write-Output "PowerShell"');
+    await utimes(file, 1700000000 + i, 1700000000 + i);
+  }
+  const obsolete = path.join(data, 'missing.ps1');
+  await writeFile(
+    path.join(data, 'script-locations.json'),
+    JSON.stringify({ files: { missing: obsolete } }),
+  );
+  await writeFile(
+    path.join(data, 'config.json'),
+    JSON.stringify({
+      version: 1,
+      profiles: [],
+      settings: { automationLastScript: 'script-1' },
+      knownHosts: {},
+    }),
+  );
+  const { app, page } = await launch(data);
+  try {
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('automation:python-status');
+      ipcMain.handle('automation:python-status', () => {
+        throw new Error('未检测到 Python。请安装 Python 3.7 或以上版本，或手动选择 python.exe');
+      });
+    });
+    await page.locator('.app-menu-bar').getByRole('button', { name: '工具', exact: true }).click();
+    await page.getByRole('button', { name: '自动化脚本', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '自动化脚本' });
+    const list = dialog.getByLabel('脚本列表');
+    const options = list.locator('option[value]:not([value=""])');
+    await expect(list).toHaveValue('script-1');
+    await expect(options).toHaveCount(30);
+    await expect(options.first()).toHaveAttribute('value', 'script-32');
+    await expect(list.locator('option[value="missing"]')).toHaveCount(0);
+    const moved = path.join(data, 'script-32.ps1');
+    await rename(path.join(scripts, 'script-32.ps1'), moved);
+    await list.selectOption('script-32');
+    await expect(dialog.getByRole('status')).toContainText('脚本文件已移走');
+    await expect(list.locator('option[value="script-32"]')).toHaveCount(0);
+    await expect(list).toHaveValue('script-1');
+    await dialog.getByRole('button', { name: '新建', exact: true }).click();
+    await expect(list.locator('option[value="script-1"]')).toHaveCount(0);
+    await expect(options).toHaveCount(30);
+    await dialog.getByLabel('语言', { exact: true }).selectOption('python');
+    const warning = dialog.getByRole('alert');
+    await expect(warning).toContainText('未检测到 Python');
+    await expect(warning).toHaveCSS('font-weight', '700');
+    await expect(warning).toHaveCSS('white-space', 'normal');
+    const colors = await warning.evaluate((node) => {
+      const style = getComputedStyle(node);
+      const sample = document.createElement('span');
+      sample.style.color = 'var(--ui-dialog-warning)';
+      node.append(sample);
+      const expected = getComputedStyle(sample).color;
+      sample.remove();
+      return { actual: style.color, expected };
+    });
+    expect(colors.actual).toBe(colors.expected);
+  } finally {
+    await safeClose(app);
+  }
+});
+
+test('Python 自动化脚本选择解释器、保存和运行', async () => {
+  const python = process.env.SHELLXU_TEST_PYTHON_37;
+  test.skip(!python, '需要 Python 3.7 测试解释器');
+  const server = await startSshServer();
+  const { app, page, data } = await launch();
+  try {
+    const filePath = path.join(data, '巡检 脚本.py');
+    await app.evaluate(
+      ({ dialog }, paths) => {
+        dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [paths.python] });
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath: paths.filePath });
+      },
+      { python: python!, filePath },
+    );
+    await page
+      .locator('.app-header')
+      .getByRole('button', { name: '新建连接', exact: true })
+      .click();
+    const connection = page.getByRole('dialog');
+    await connection.getByLabel('会话名称', { exact: true }).fill('Python SSH');
+    await connection.getByLabel('主机地址').fill('127.0.0.1');
+    await connection.getByLabel('端口', { exact: true }).fill(String(server.port));
+    await connection.getByLabel('用户名').fill('test');
+    await connection.getByLabel('密码', { exact: true }).fill('test-secret');
+    await connection.getByRole('button', { name: '保存并连接', exact: true }).click();
+    await expect(page.locator('.connection-badge')).toHaveText('已连接');
+    await page.locator('.app-menu-bar').getByRole('button', { name: '工具', exact: true }).click();
+    await page.getByRole('button', { name: '自动化脚本', exact: true }).click();
+    const automation = page.getByRole('dialog', { name: '自动化脚本' });
+    await automation.getByLabel('语言', { exact: true }).selectOption('python');
+    await automation.getByRole('button', { name: '选择解释器…' }).click();
+    await expect(automation.getByText(/Python 3\.7\.\d+ ·/)).toBeVisible();
+    const editor = automation.getByLabel('Python 脚本内容');
+    await editor.fill('print("Python 中文输出")\nSendCommand("shellxu-python-check")');
+    const run = automation.getByRole('button', { name: '运行', exact: true });
+    await expect(run).toBeDisabled();
+    await editor.press('Control+s');
+    await expect(automation.getByLabel('脚本列表')).toHaveValue('巡检 脚本.py');
+    await run.click();
+    await expect(automation.getByLabel('自动化脚本运行输出')).toContainText('Python 中文输出');
+    await expect.poll(() => server.received.join('')).toContain('shellxu-python-check\r');
+    expect(await readFile(filePath, 'utf8')).toContain('SendCommand');
+    const config = JSON.parse(await readFile(path.join(data, 'config.json'), 'utf8'));
+    expect(config.settings.automationPythonExecutable).toBe(python);
+    expect(config.settings.automationLastScript).toBe('巡检 脚本.py');
   } finally {
     await safeClose(app);
     await server.close();

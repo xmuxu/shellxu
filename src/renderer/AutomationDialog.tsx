@@ -2,10 +2,12 @@ import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { FileUp, Play, Plus, Save, X } from 'lucide-react';
 import type {
   AutomationRunEvent,
+  AutomationPythonRuntime,
   AutomationScriptInfo,
   AutomationScriptLanguage,
   SessionView,
 } from '../shared/model';
+import { automationScriptTypes } from '../shared/model';
 import { api, errorText } from './api';
 import { automationOutputReducer, emptyAutomationOutput } from './automationOutput';
 
@@ -17,6 +19,10 @@ type Props = {
   minimumCommandIntervalMs: number;
   lastScript: string;
   onLastScriptChange(value: string): Promise<unknown>;
+  saveOutput: boolean;
+  onOutputSettingsChange(enabled: boolean, directory?: string): Promise<unknown>;
+  pythonExecutable: string;
+  onPythonExecutableChange(value: string): Promise<unknown>;
   onMinimumCommandIntervalChange(value: number): Promise<unknown>;
   onClose(): void;
 };
@@ -43,6 +49,20 @@ for ($i = 1; $i -le $maxChecks; $i++) {
 # 退出：结束整个脚本
 exit 0`;
 
+const pythonStarterScript = `# Python 3.7+
+from time import sleep
+
+for i in range(1, 4):
+    SendCommand("status {}".format(i))
+    print("第 {} 次发送 status".format(i))
+    sleep(1)
+`;
+
+const templates = { powershell: starterScript, python: pythonStarterScript };
+const scriptOptionLimit = 30;
+const scriptKey = (script: Pick<AutomationScriptInfo, 'name' | 'language'>) =>
+  script.language === 'python' ? script.name + '.py' : script.name;
+
 export default function AutomationDialog({
   sessions,
   sessionLabels,
@@ -51,6 +71,10 @@ export default function AutomationDialog({
   minimumCommandIntervalMs,
   lastScript,
   onLastScriptChange,
+  saveOutput,
+  onOutputSettingsChange,
+  pythonExecutable,
+  onPythonExecutableChange,
   onMinimumCommandIntervalChange,
   onClose,
 }: Props) {
@@ -65,6 +89,11 @@ export default function AutomationDialog({
   const [scripts, setScripts] = useState<AutomationScriptInfo[]>([]);
   const [name, setName] = useState('测试脚本');
   const [loadedName, setLoadedName] = useState('');
+  const [language, setLanguage] = useState<AutomationScriptLanguage>('powershell');
+  const { label, extension } = automationScriptTypes[language];
+  const [pythonRuntime, setPythonRuntime] = useState<AutomationPythonRuntime>();
+  const [pythonError, setPythonError] = useState('');
+  const [pythonProbe, setPythonProbe] = useState(0);
   const [content, setContent] = useState(starterScript);
   const [savedContent, setSavedContent] = useState('');
   const [targetId, setTargetId] = useState(
@@ -78,7 +107,6 @@ export default function AutomationDialog({
   const selectedRun = outputState.runs.find((run) => run.runId === outputState.selectedId);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(true);
-  const [saveOutput, setSaveOutput] = useState(false);
   const outputElement = useRef<HTMLPreElement>(null);
   useEffect(() => {
     const element = outputElement.current;
@@ -86,6 +114,13 @@ export default function AutomationDialog({
   }, [selectedRun?.output, outputState.selectedId]);
   const disabled = busy;
   const needsSave = !loadedName || loadedName !== name || content !== savedContent;
+  const selectedScriptKey = loadedName ? scriptKey({ name: loadedName, language }) : '';
+  const selectedScriptIndex = selectedScriptKey
+    ? scripts.findIndex((script) => scriptKey(script) === selectedScriptKey)
+    : -1;
+  const scriptOptions = scripts.slice(0, scriptOptionLimit);
+  if (selectedScriptIndex >= scriptOptionLimit)
+    scriptOptions[scriptOptionLimit - 1] = scripts[selectedScriptIndex];
   const runningSessionIds = new Set(runs.map((run) => run.sessionId));
 
   useEffect(() => {
@@ -96,11 +131,11 @@ export default function AutomationDialog({
         if (!mounted) return;
         setScripts(items);
         if (items.length) {
-          const selected = items.find((item) => item.name === lastScript) || items[0];
-          setName(selected.name);
-          setLoadedName(selected.name);
-          const text = await api.automationReadScript(selected.name, 'powershell');
+          const selected = items.find((item) => scriptKey(item) === lastScript) || items[0];
+          const text = await api.automationReadScript(selected.name, selected.language);
           if (!mounted) return;
+          setLanguage(selected.language);
+          setName(selected.name);
           setLoadedName(selected.name);
           setContent(text);
           setSavedContent(text);
@@ -117,6 +152,41 @@ export default function AutomationDialog({
     };
   }, []);
 
+  useEffect(() => {
+    if (language !== 'python') return;
+    let current = true;
+    setPythonRuntime(undefined);
+    setPythonError('');
+    void api.automationPythonStatus().then(
+      (runtime) => {
+        if (current) setPythonRuntime(runtime);
+      },
+      (error) => {
+        if (current) setPythonError(errorText(error));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [language, pythonExecutable, pythonProbe]);
+
+  const selectPython = async (automatic = false) => {
+    setBusy(true);
+    try {
+      if (automatic) await onPythonExecutableChange('');
+      else {
+        const selection = await api.automationPickPython();
+        if (!selection) return;
+        await onPythonExecutableChange(selection.executable);
+      }
+      setPythonProbe((attempt) => attempt + 1);
+      setMessage('');
+    } catch (error) {
+      setMessage(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
   useEffect(() => {
     let mounted = true;
     let loading = true;
@@ -179,16 +249,28 @@ export default function AutomationDialog({
   const chooseScript = async (key: string) => {
     setBusy(true);
     try {
-      const scriptName = key;
-      const text = await api.automationReadScript(scriptName, 'powershell');
+      const script = scripts.find((item) => scriptKey(item) === key);
+      if (!script) return;
+      const { name: scriptName, language: scriptLanguage } = script;
+      const text = await api.automationReadScript(scriptName, scriptLanguage);
+      setLanguage(scriptLanguage);
       setName(scriptName);
       setLoadedName(scriptName);
       setContent(text);
       setSavedContent(text);
-      await onLastScriptChange(scriptName);
+      await onLastScriptChange(key);
       setMessage('');
     } catch (error) {
       setMessage(errorText(error));
+      const refreshed = await api.automationListScripts().catch(() => undefined);
+      if (refreshed) {
+        setScripts(refreshed);
+        if (
+          selectedScriptKey &&
+          !refreshed.some((script) => scriptKey(script) === selectedScriptKey)
+        )
+          setLoadedName('');
+      }
     } finally {
       setBusy(false);
     }
@@ -196,34 +278,36 @@ export default function AutomationDialog({
   const saveCurrentScript = async () => {
     const savedName = name
       .trim()
-      .replace(/\.ps1$/i, '')
+      .replace(/\.(ps1|py)$/i, '')
       .trim();
     const existing = scripts.some(
-      (script) => script.name.toLocaleLowerCase() === savedName.toLocaleLowerCase(),
+      (script) =>
+        script.language === language &&
+        script.name.toLocaleLowerCase() === savedName.toLocaleLowerCase(),
     );
     if (existing && savedName.toLocaleLowerCase() !== loadedName.toLocaleLowerCase()) {
-      const confirmed = await api.automationConfirmOverwrite(savedName, 'powershell');
+      const confirmed = await api.automationConfirmOverwrite(savedName, language);
       if (!confirmed) return undefined;
     }
-    const next = await api.automationSaveScript(savedName, 'powershell', content);
+    const next = await api.automationSaveScript(savedName, language, content);
     setSavedContent(content);
     setName(savedName);
     setLoadedName(savedName);
     setScripts(next);
-    await onLastScriptChange(savedName);
+    await onLastScriptChange(scriptKey({ name: savedName, language }));
     return savedName;
   };
   const save = async (asCopy = false) => {
     setBusy(true);
     try {
       if (asCopy || !loadedName || name !== loadedName) {
-        const result = await api.automationSaveAs(name, content);
+        const result = await api.automationSaveAs(name, content, language);
         if (!result) return;
         setSavedContent(content);
         setName(result.name);
         setLoadedName(result.name);
         setScripts(await api.automationListScripts());
-        await onLastScriptChange(result.name);
+        await onLastScriptChange(scriptKey({ name: result.name, language }));
         setMessage('脚本已保存');
       } else if (await saveCurrentScript()) setMessage('脚本已保存');
     } catch (error) {
@@ -255,12 +339,13 @@ export default function AutomationDialog({
     try {
       const imported = await api.automationImportScript();
       if (imported) {
+        setLanguage(imported.language);
         setName(imported.name);
         setLoadedName(imported.name);
         setContent(imported.content);
         setSavedContent(imported.content);
         setScripts(await api.automationListScripts());
-        await onLastScriptChange(imported.name);
+        await onLastScriptChange(scriptKey(imported));
         setMessage('已打开脚本，保存时更新源文件');
       }
     } catch (error) {
@@ -272,7 +357,7 @@ export default function AutomationDialog({
   const newScript = () => {
     setName('新建脚本');
     setLoadedName('');
-    setContent(starterScript);
+    setContent(templates[language]);
     setMessage('');
   };
   const runScript = async () => {
@@ -280,13 +365,21 @@ export default function AutomationDialog({
     setBusy(true);
     setMessage('');
     try {
-      await api.automationRunScript(
-        loadedName,
-        'powershell',
-        targetId,
-        Number(intervalMs),
-        saveOutput,
-      );
+      await api.automationRunScript(loadedName, language, targetId, Number(intervalMs));
+    } catch (error) {
+      setMessage(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const changeSaveOutput = async (enabled: boolean) => {
+    setBusy(true);
+    try {
+      if (!enabled) await onOutputSettingsChange(false);
+      else {
+        const selection = await api.automationPickOutputDirectory();
+        if (selection) await onOutputSettingsChange(true, selection.directory);
+      }
     } catch (error) {
       setMessage(errorText(error));
     } finally {
@@ -328,16 +421,19 @@ export default function AutomationDialog({
         <div className="automation-toolbar">
           <select
             aria-label="脚本列表"
-            value={loadedName || ''}
+            value={selectedScriptKey}
+            disabled={disabled}
             onChange={(event) => {
               if (event.target.value) void chooseScript(event.target.value);
               else newScript();
             }}
           >
             <option value="">新脚本（未保存）</option>
-            {scripts.map((script) => (
-              <option key={script.name} value={script.name}>
-                {script.name}.ps1 · PowerShell
+            {scriptOptions.map((script) => (
+              <option key={scriptKey(script)} value={scriptKey(script)}>
+                {script.name}
+                {automationScriptTypes[script.language].extension} ·{' '}
+                {automationScriptTypes[script.language].label}
               </option>
             ))}
           </select>
@@ -357,14 +453,7 @@ export default function AutomationDialog({
             onClick={() => void save()}
           >
             <Save size={14} />
-            {loadedName &&
-            loadedName ===
-              name
-                .trim()
-                .replace(/\.ps1$/i, '')
-                .trim()
-              ? '保存'
-              : '另存为'}
+            {loadedName && loadedName === name ? '保存' : '另存为'}
           </button>
           {loadedName && name === loadedName && (
             <button
@@ -377,6 +466,20 @@ export default function AutomationDialog({
           )}
         </div>
         <div className="automation-name-row">
+          <label htmlFor="automation-script-language">语言</label>
+          <select
+            id="automation-script-language"
+            value={language}
+            disabled={disabled || Boolean(loadedName)}
+            onChange={(event) => {
+              const next = event.target.value as AutomationScriptLanguage;
+              if (content === templates[language]) setContent(templates[next]);
+              setLanguage(next);
+            }}
+          >
+            <option value="powershell">PowerShell</option>
+            <option value="python">Python</option>
+          </select>
           <label>脚本名称</label>
           <input
             aria-label="脚本名称"
@@ -384,11 +487,38 @@ export default function AutomationDialog({
             disabled={disabled}
             onChange={(event) => setName(event.target.value)}
           />
-          <span>.ps1</span>
+          <span>{extension}</span>
         </div>
+        {language === 'python' && (
+          <div className="automation-name-row automation-python-row">
+            <span
+              className={`automation-python-path${pythonError ? ' automation-python-error' : ''}`}
+              role={pythonError ? 'alert' : undefined}
+              title={pythonRuntime?.executable || pythonError}
+            >
+              {pythonRuntime
+                ? `Python ${pythonRuntime.version} · ${pythonRuntime.executable}`
+                : pythonError || '正在检测本机 Python…'}
+            </span>
+            <button
+              className="button secondary compact"
+              disabled={disabled}
+              onClick={() => void selectPython()}
+            >
+              选择解释器…
+            </button>
+            <button
+              className="button secondary compact"
+              disabled={disabled}
+              onClick={() => void selectPython(true)}
+            >
+              {pythonExecutable ? '恢复自动检测' : '重新检测'}
+            </button>
+          </div>
+        )}
         <textarea
           className="automation-editor"
-          aria-label="PowerShell 脚本内容"
+          aria-label={`${label} 脚本内容`}
           spellCheck={false}
           value={content}
           disabled={disabled}
@@ -506,7 +636,16 @@ export default function AutomationDialog({
           </div>
         )}
         <div className="automation-help">
-          <code>SendCommand "命令"</code> 发送；等待用 <code>Start-Sleep -Milliseconds 毫秒</code>
+          {language === 'python' ? (
+            <>
+              <code>SendCommand("命令")</code> 发送；等待用 <code>time.sleep(秒)</code>
+            </>
+          ) : (
+            <>
+              <code>SendCommand "命令"</code> 发送；等待用{' '}
+              <code>Start-Sleep -Milliseconds 毫秒</code>
+            </>
+          )}
           。最小间隔设为 0 时由脚本控制。
         </div>
         <div className="automation-output-heading">
@@ -515,7 +654,8 @@ export default function AutomationDialog({
             <input
               type="checkbox"
               checked={saveOutput}
-              onChange={(event) => setSaveOutput(event.target.checked)}
+              disabled={disabled}
+              onChange={(event) => void changeSaveOutput(event.target.checked)}
             />
             保存运行输出
           </label>
@@ -548,9 +688,7 @@ export default function AutomationDialog({
           </div>
         )}
         <footer className="modal-footer">
-          <span className="automation-storage-note">
-            脚本保存在 ShellXu 数据目录的 scripts 文件夹
-          </span>
+          <span className="automation-storage-note">导入的脚本保存到原文件</span>
           <button className="button secondary compact" onClick={close}>
             {runs.length ? '后台运行' : '关闭'}
           </button>

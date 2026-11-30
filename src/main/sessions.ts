@@ -65,7 +65,7 @@ export type TrustPrompt = (
 ) => Promise<boolean>;
 export class SessionManager {
   private inputGuard?: (id: string, owner?: string) => void;
-  private outputListeners = new Set<(id: string, text: string) => void>();
+  private outputListeners = new Set<(id: string, text: string, fromDevice: boolean) => void>();
   private stateListeners = new Set<(view: SessionView) => void>();
   setInputGuard(guard: (id: string, owner?: string) => void) {
     this.inputGuard = guard;
@@ -73,7 +73,7 @@ export class SessionManager {
   assertInputAllowed(id: string, owner?: string) {
     this.inputGuard?.(id, owner);
   }
-  observeOutput(listener: (id: string, text: string) => void) {
+  observeOutput(listener: (id: string, text: string, fromDevice: boolean) => void) {
     this.outputListeners.add(listener);
     return () => {
       this.outputListeners.delete(listener);
@@ -472,11 +472,11 @@ export class SessionManager {
     }
     return result;
   }
-  private output(s: Runtime, input: string, log = true) {
+  private output(s: Runtime, input: string, fromDevice = true) {
     if (!input) return;
-    for (const listener of this.outputListeners) listener(s.view.id, input);
+    for (const listener of this.outputListeners) listener(s.view.id, input, fromDevice);
     const data = this.timestamp(s, input);
-    if (log) {
+    if (fromDevice) {
       if (s.logTransition) s.logTransition.push(input);
       else {
         if (s.automaticLogger && s.logDay && localLogDay(new Date()) > s.logDay)

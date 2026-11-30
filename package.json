@@ -1,6 +1,6 @@
 {
   "name": "shellxu",
-  "version": "0.3.42",
+  "version": "0.3.44",
   "description": "Windows SSH and serial terminal client",
   "private": true,
   "main": "dist-electron/main.cjs",

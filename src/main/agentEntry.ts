@@ -44,6 +44,8 @@ export async function runAgentEntry() {
       get_serial_status: '读取指定串口会话的连接状态、串口参数和最近接收数据的时间。',
       mark_debug_log: '向已开启的会话日志插入调试标记，需要有效控制权。',
       reconnect_serial: '按原配置直接断开并重连同一个串口会话。需要有效控制权，重连后重新申请。',
+      reboot_into_uboot:
+        '会重启指定串口设备。先监听再发送一次 reboot，随即重复发指定字符，匹配停发文本后只按一次回车。可选验证 U-Boot 提示符。需要有效控制权，失败后勿自动重试。',
     };
     for (const method of agentMethods)
       server.registerTool(
@@ -58,7 +60,12 @@ export async function runAgentEntry() {
               'wait_for_output',
               'get_serial_status',
             ].includes(method),
-            destructiveHint: ['send_command', 'send_key', 'reconnect_serial'].includes(method),
+            destructiveHint: [
+              'send_command',
+              'send_key',
+              'reconnect_serial',
+              'reboot_into_uboot',
+            ].includes(method),
             idempotentHint: false,
             openWorldHint: true,
           },

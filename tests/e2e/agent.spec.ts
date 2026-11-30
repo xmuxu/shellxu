@@ -133,6 +133,7 @@ test('真实MCP与CLI入口、发布版本地CMD/SSH、多客户端、界面接�
         'get_serial_status',
         'mark_debug_log',
         'reconnect_serial',
+        'reboot_into_uboot',
       ]),
     );
     const sessions = await invoke(a, 'list_sessions');

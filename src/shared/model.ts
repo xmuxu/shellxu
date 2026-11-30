@@ -173,6 +173,9 @@ export const settingsSchema = z
     logDailyRotation: z.boolean().default(true),
     automationCommandIntervalMs: z.number().int().min(0).max(60000).default(100),
     automationLastScript: z.string().max(100).default(''),
+    automationSaveOutput: z.boolean().default(false),
+    automationOutputDirectory: z.string().max(4096).default(''),
+    automationPythonExecutable: z.string().max(4096).default(''),
     agentControlEnabled: z.boolean().default(false),
     agentConfigFormat: z.preprocess(
       (value) => (value === 'fields' ? 'codex' : value),
@@ -291,7 +294,14 @@ export type SessionEvent =
   | { type: 'state'; session: SessionView }
   | { type: 'notice'; id: string; message: string };
 export type SessionEventOptions = { sessionId?: string; metadataOnly?: boolean };
-export type AutomationScriptLanguage = 'powershell';
+export const automationScriptLanguageSchema = z.enum(['powershell', 'python']);
+export type AutomationScriptLanguage = z.infer<typeof automationScriptLanguageSchema>;
+export const automationScriptTypes = {
+  powershell: { label: 'PowerShell', extension: '.ps1' },
+  python: { label: 'Python', extension: '.py' },
+} as const;
+export type AutomationPythonRuntime = { executable: string; version: string };
+export const automationOutputFolder = 'script-logs';
 export type AutomationScriptInfo = {
   name: string;
   language: AutomationScriptLanguage;
@@ -396,7 +406,14 @@ export interface Bridge {
     language: AutomationScriptLanguage,
     content: string,
   ): Promise<AutomationScriptInfo[]>;
-  automationSaveAs(name: string, content: string): Promise<{ name: string } | undefined>;
+  automationSaveAs(
+    name: string,
+    content: string,
+    language: AutomationScriptLanguage,
+  ): Promise<{ name: string } | undefined>;
+  automationPythonStatus(): Promise<AutomationPythonRuntime>;
+  automationPickOutputDirectory(): Promise<{ directory: string } | undefined>;
+  automationPickPython(): Promise<AutomationPythonRuntime | undefined>;
   automationImportScript(): Promise<
     { name: string; language: AutomationScriptLanguage; content: string } | undefined
   >;
@@ -405,7 +422,6 @@ export interface Bridge {
     language: AutomationScriptLanguage,
     sessionId: string,
     intervalMs: number,
-    saveOutput?: boolean,
   ): Promise<string>;
   automationStatus(): Promise<AutomationRunSnapshot[]>;
   automationStopScript(runId: string): Promise<void>;

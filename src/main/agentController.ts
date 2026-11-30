@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import { AnsiTextFilter } from './logger';
+import { rebootIntoUboot } from './agentBoot';
 import { Utf8RingBuffer } from './utf8RingBuffer';
 import type { SessionManager } from './sessions';
 import type { SessionView } from '../shared/model';
@@ -12,6 +13,11 @@ const leaseId = z.uuid();
 const ttlSeconds = z.number().int().min(1).max(300).default(60);
 const cursor = z.string().max(100).optional();
 const maxBytes = z.number().int().min(4).max(65536).default(65536);
+const bootMarker = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((text) => Boolean(text.trim()));
 export const agentSchemas = {
   list_sessions: z.strictObject({}),
   acquire_session: z.strictObject({ sessionId, ttlSeconds }),
@@ -56,6 +62,16 @@ export const agentSchemas = {
   get_serial_status: z.strictObject({ sessionId }),
   mark_debug_log: z.strictObject({ sessionId, leaseId, text: z.string().trim().min(1).max(1024) }),
   reconnect_serial: z.strictObject({ sessionId, leaseId }),
+  reboot_into_uboot: z.strictObject({
+    sessionId,
+    leaseId,
+    key: z.string().regex(/^[\x20-\x7e]$/),
+    intervalMs: z.number().int().min(10).max(250).default(20),
+    repeatTimeoutMs: z.number().int().min(100).max(20000).default(10000),
+    stopText: bootMarker,
+    successText: bootMarker.optional(),
+    successTimeoutMs: z.number().int().min(100).max(10000).default(3000),
+  }),
 };
 type Lease = {
   id: string;
@@ -119,6 +135,7 @@ export class AgentController {
   private leases = new Map<string, Lease>();
   private output = new Map<string, OutputBuffer>();
   private queues = new Map<string, Promise<unknown>>();
+  private bootOperations = new Map<string, AbortController>();
   private changes = new EventEmitter();
   private unsubscribe?: () => void;
   private timer: ReturnType<typeof setInterval>;
@@ -187,6 +204,7 @@ export class AgentController {
   }
   takeover(id: string) {
     if (!this.leases.delete(id)) return;
+    this.bootOperations.get(id)?.abort(new Error('LEASE_REVOKED: 会话已断开或控制权已释放'));
     this.sessions.setAgentControl(id, undefined);
     this.changes.emit('change');
     this.changed();
@@ -390,7 +408,9 @@ export class AgentController {
           ? { method, args: agentSchemas.send_key.parse(input) }
           : method === 'mark_debug_log'
             ? { method, args: agentSchemas.mark_debug_log.parse(input) }
-            : { method, args: agentSchemas.reconnect_serial.parse(input) };
+            : method === 'reboot_into_uboot'
+              ? { method, args: agentSchemas.reboot_into_uboot.parse(input) }
+              : { method, args: agentSchemas.reconnect_serial.parse(input) };
     const { args } = request;
     const previous = this.queues.get(args.sessionId) || Promise.resolve();
     const job = previous
@@ -416,6 +436,28 @@ export class AgentController {
           return { logged, at, sessionId: view.id, outputCursor };
         };
         if (request.method === 'mark_debug_log') return marker('标记', request.args.text);
+        if (request.method === 'reboot_into_uboot') {
+          if (view.profile.kind !== 'serial') throw new Error('NOT_SERIAL: 此操作仅支持串口会话');
+          const operation = new AbortController();
+          this.bootOperations.set(view.id, operation);
+          try {
+            marker('启动中断', `reboot · 按键 ${request.args.key}`);
+            const result = await rebootIntoUboot(request.args, {
+              signal: operation.signal,
+              observe: (receive) =>
+                this.sessions.observeOutput((id, text, fromDevice) => {
+                  if (id === view.id && fromDevice) receive(text);
+                }),
+              write: async (text) => {
+                this.checkedLease(client, view.id, lease.id, false);
+                await this.sessions.writeStrict(view.id, text, lease.id);
+              },
+            });
+            return { sessionId: view.id, ...result, ...buffer.read(outputCursor, 65536) };
+          } finally {
+            this.bootOperations.delete(view.id);
+          }
+        }
         const keys = {
           Enter: '\r',
           Tab: '\t',

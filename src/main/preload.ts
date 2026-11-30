@@ -55,10 +55,14 @@ const bridge: Bridge = {
     invoke('automation:confirm-overwrite', name, language),
   automationSaveScript: (name, language, content) =>
     invoke('automation:save', name, language, content),
-  automationSaveAs: (name, content) => invoke('automation:save-as', name, content),
+  automationSaveAs: (name, content, language) =>
+    invoke('automation:save-as', name, content, language),
+  automationPythonStatus: () => invoke('automation:python-status'),
+  automationPickOutputDirectory: () => invoke('automation:pick-output-directory'),
+  automationPickPython: () => invoke('automation:pick-python'),
   automationImportScript: () => invoke('automation:import'),
-  automationRunScript: (name, language, sessionId, intervalMs, saveOutput) =>
-    invoke('automation:run', name, language, sessionId, intervalMs, saveOutput),
+  automationRunScript: (name, language, sessionId, intervalMs) =>
+    invoke('automation:run', name, language, sessionId, intervalMs),
   automationStatus: () => invoke('automation:status'),
   automationStopScript: (runId) => invoke('automation:stop', runId),
   onAutomationEvent: (listener) => {

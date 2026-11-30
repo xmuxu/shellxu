@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, writeFileSync, createWriteStream } from 'node:fs';
+import {
+  constants,
+  existsSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+  createWriteStream,
+} from 'node:fs';
 import {
   access,
   mkdir,
@@ -13,9 +20,12 @@ import {
 } from 'node:fs/promises';
 import net, { type Server, type Socket } from 'node:net';
 import path from 'node:path';
+import { automationOutputFolder, automationScriptTypes } from '../shared/model';
+import { findAutomationPython, pythonBootstrap } from './automationPython';
 import type { SessionManager } from './sessions';
 import type {
   AutomationRunEvent,
+  AutomationPythonRuntime,
   AutomationScriptInfo,
   AutomationScriptLanguage,
   SessionEvent,
@@ -23,9 +33,18 @@ import type {
 
 const scriptNamePattern = /^[\p{L}\p{N}_ -]{1,60}$/u;
 const maxScriptBytes = 1024 * 1024;
-const scriptExtensions: Record<AutomationScriptLanguage, string> = {
-  powershell: '.ps1',
-};
+const windowsPowerShell = () =>
+  path.join(
+    process.env.SystemRoot || 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
+  );
+const languageForPath = (file: string) =>
+  (Object.keys(automationScriptTypes) as AutomationScriptLanguage[]).find(
+    (language) => automationScriptTypes[language].extension === path.extname(file).toLowerCase(),
+  );
 const scriptBootstrap = String.raw`
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -65,7 +84,7 @@ exit $exitCode
 export function normalizeAutomationScriptName(input: string) {
   const name = input
     .trim()
-    .replace(/\.ps1$/i, '')
+    .replace(/\.(ps1|py)$/i, '')
     .trim();
   if (!scriptNamePattern.test(name))
     throw new Error('脚本名称仅支持中文、英文、数字、空格、连字符和下划线，最多 60 个字符');
@@ -74,23 +93,27 @@ export function normalizeAutomationScriptName(input: string) {
 
 export class AutomationScriptStore {
   readonly directory: string;
-  private references: Record<string, string> = Object.create(null);
+  private references: Record<AutomationScriptLanguage, Record<string, string>> = {
+    powershell: Object.create(null),
+    python: Object.create(null),
+  };
   private readonly indexFile: string;
   lastSaveDirectory = '';
   constructor(dataDirectory: string) {
     this.indexFile = path.join(dataDirectory, 'script-locations.json');
     if (existsSync(this.indexFile)) {
       const index = JSON.parse(readFileSync(this.indexFile, 'utf8'));
-      Object.assign(this.references, index.files);
+      Object.assign(this.references.powershell, index.files);
+      Object.assign(this.references.python, index.pythonFiles);
       this.lastSaveDirectory = index.lastSaveDirectory || '';
     }
     this.directory = path.join(dataDirectory, 'scripts');
   }
   private file(name: string, language: AutomationScriptLanguage) {
-    if (this.references[name]) return this.references[name];
+    if (this.references[language][name]) return this.references[language][name];
     return path.join(
       this.directory,
-      `${normalizeAutomationScriptName(name)}${scriptExtensions[language]}`,
+      `${normalizeAutomationScriptName(name)}${automationScriptTypes[language].extension}`,
     );
   }
   async list(): Promise<AutomationScriptInfo[]> {
@@ -100,81 +123,113 @@ export class AutomationScriptStore {
     for (const entry of files) {
       if (!entry.isFile()) continue;
       try {
-        const extension = path.extname(entry.name).toLowerCase();
-        if (extension !== '.ps1') continue;
-        const language = 'powershell' as const;
+        const language = languageForPath(entry.name);
+        if (!language) continue;
         const name = normalizeAutomationScriptName(path.basename(entry.name));
-        const details = await stat(path.join(this.directory, entry.name));
+        if (this.references[language][name]) continue;
+        const file = path.join(this.directory, entry.name);
+        await access(file, constants.R_OK);
+        const details = await stat(file);
         scripts.push({ name, language, updatedAt: details.mtimeMs });
       } catch {
         // Ignore scripts with names that cannot safely be addressed by the UI.
       }
     }
-    for (const [name, file] of Object.entries(this.references)) {
-      scripts.push({
-        name,
-        language: 'powershell',
-        updatedAt: (await stat(file).catch(() => undefined))?.mtimeMs || 0,
-      });
+    for (const language of Object.keys(this.references) as AutomationScriptLanguage[]) {
+      for (const [name, file] of Object.entries(this.references[language])) {
+        try {
+          const details = await stat(file);
+          if (!details.isFile()) continue;
+          await access(file, constants.R_OK);
+          scripts.push({ name, language, updatedAt: details.mtimeMs });
+        } catch {
+          // Keep the path so it can reappear when a removable or network drive returns.
+        }
+      }
     }
-    return scripts.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    return scripts.sort(
+      (a, b) => b.updatedAt - a.updatedAt || a.name.localeCompare(b.name, 'zh-CN'),
+    );
   }
   async read(name: string, language: AutomationScriptLanguage = 'powershell') {
-    const content = await readFile(this.file(name, language), 'utf8');
-    return content.replace(/^\uFEFF/, '');
+    try {
+      return await this.readScript(this.file(name, language), language);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code || '';
+      if (['ENOENT', 'ENOTDIR', 'EISDIR', 'EACCES', 'EPERM'].includes(code))
+        throw new Error('脚本文件已移走、删除或暂时无法访问');
+      throw error;
+    }
+  }
+  private async readScript(file: string, language: AutomationScriptLanguage) {
+    if (language === 'powershell') return (await readFile(file, 'utf8')).replace(/^\uFEFF/, '');
+    const bytes = await readFile(file);
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new Error('请将 Python 脚本保存为 UTF-8 后再打开');
+    }
   }
   async save(name: string, content: string, language: AutomationScriptLanguage = 'powershell') {
-    const file = this.file(name, language);
+    const normalized = normalizeAutomationScriptName(name);
+    const file = this.file(normalized, language);
+    await mkdir(this.directory, { recursive: true });
+    await this.writeScript(file, content, language);
+    return { name: normalized, language, updatedAt: (await stat(file)).mtimeMs };
+  }
+  private async writeScript(file: string, content: string, language: AutomationScriptLanguage) {
     if (Buffer.byteLength(content, 'utf8') > maxScriptBytes)
       throw new Error('脚本文件不能超过 1 MB');
-    await mkdir(this.directory, { recursive: true });
     const temporary = `${file}.${randomUUID()}.tmp`;
-    await writeFile(temporary, `\uFEFF${content}`, { encoding: 'utf8', mode: 0o600 });
-    await rename(temporary, file);
-    return (await this.list()).find(
-      (script) =>
-        script.name === normalizeAutomationScriptName(name) && script.language === language,
-    )!;
+    try {
+      const source = language === 'powershell' ? '\uFEFF' + content : content;
+      await writeFile(temporary, source, { encoding: 'utf8', mode: 0o600 });
+      await rename(temporary, file);
+    } finally {
+      await unlink(temporary).catch(() => {});
+    }
   }
   private persistLocations() {
     const tmp = this.indexFile + '.tmp';
     writeFileSync(
       tmp,
-      JSON.stringify({ files: this.references, lastSaveDirectory: this.lastSaveDirectory }),
+      JSON.stringify({
+        files: this.references.powershell,
+        pythonFiles: this.references.python,
+        lastSaveDirectory: this.lastSaveDirectory,
+      }),
     );
     renameSync(tmp, this.indexFile);
   }
-  async saveAs(file: string, content: string) {
-    if (path.extname(file).toLowerCase() !== '.ps1') throw new Error('请选择 .ps1 文件');
-    if (Buffer.byteLength(content) > maxScriptBytes) throw new Error('脚本文件不能超过 1 MB');
-    const tmp = file + '.' + randomUUID() + '.tmp';
-    await writeFile(tmp, '\uFEFF' + content, 'utf8');
-    await rename(tmp, file);
+  async saveAs(file: string, content: string, language: AutomationScriptLanguage = 'powershell') {
+    if (languageForPath(file) !== language)
+      throw new Error(`请选择 ${automationScriptTypes[language].extension} 文件`);
+    await this.writeScript(file, content, language);
     const script = await this.importFile(file);
     this.lastSaveDirectory = path.dirname(file);
     this.persistLocations();
     return script;
   }
   async importFile(source: string) {
-    const extension = path.extname(source).toLowerCase();
-    if (extension !== '.ps1') throw new Error('仅支持导入 .ps1 PowerShell 脚本');
-    const language: AutomationScriptLanguage = 'powershell';
+    const language = languageForPath(source);
+    if (!language) throw new Error('仅支持导入 .ps1 和 .py 脚本');
     const original =
       path
-        .basename(source, extension)
+        .basename(source, path.extname(source))
         .replace(/[^\p{L}\p{N}_ -]/gu, '_')
         .slice(0, 55)
         .trim() || '脚本';
-    const content = (await readFile(source, 'utf8')).replace(/^\uFEFF/, '');
+    const content = await this.readScript(source, language);
     if (Buffer.byteLength(content) > maxScriptBytes) throw new Error('脚本文件不能超过 1 MB');
-    const known = (await this.list()).find(
+    const scripts = (await this.list()).filter((item) => item.language === language);
+    const known = scripts.find(
       (item) => this.file(item.name, language).toLowerCase() === source.toLowerCase(),
     );
     if (known) return { name: known.name, language, content };
     const existing = new Set(
-      (await this.list())
-        .filter((script) => script.language === language)
-        .map((script) => script.name.toLocaleLowerCase()),
+      [...scripts.map((script) => script.name), ...Object.keys(this.references[language])].map(
+        (name) => name.toLocaleLowerCase(),
+      ),
     );
     let name = original;
     for (let suffix = 2; existing.has(name.toLocaleLowerCase()); suffix++) {
@@ -184,7 +239,7 @@ export class AutomationScriptStore {
         name = normalizeAutomationScriptName(`${original.slice(0, 52)}-${suffix}`);
       }
     }
-    this.references[name] = source;
+    this.references[language][name] = source;
     this.persistLocations();
     return { name, language, content };
   }
@@ -228,14 +283,15 @@ export class AutomationScriptRunner {
   private active = new Map<string, ActiveRun>();
   private startingSessions = new Set<string>();
   private scripts: AutomationScriptStore;
-  private logsDirectory: string;
+  readonly logsDirectory: string;
   constructor(
     dataDirectory: string,
     private sessions: SessionManager,
     private emit: (event: AutomationRunEvent) => void,
+    private resolvePython: () => Promise<AutomationPythonRuntime> = () => findAutomationPython(''),
   ) {
     this.scripts = new AutomationScriptStore(dataDirectory);
-    this.logsDirectory = path.join(dataDirectory, 'script-logs');
+    this.logsDirectory = path.join(dataDirectory, automationOutputFolder);
   }
   get scriptStore() {
     return this.scripts;
@@ -287,6 +343,7 @@ export class AutomationScriptRunner {
     intervalMs: number,
     sessionLabel?: string,
     saveOutput = false,
+    outputDirectory = '',
   ) {
     if (
       this.startingSessions.has(sessionId) ||
@@ -295,7 +352,15 @@ export class AutomationScriptRunner {
       throw new Error('此会话已有自动化脚本在后台运行；请先停止该脚本');
     this.startingSessions.add(sessionId);
     try {
-      return await this.startRun(name, language, sessionId, intervalMs, sessionLabel, saveOutput);
+      return await this.startRun(
+        name,
+        language,
+        sessionId,
+        intervalMs,
+        sessionLabel,
+        saveOutput,
+        outputDirectory,
+      );
     } finally {
       this.startingSessions.delete(sessionId);
     }
@@ -314,6 +379,7 @@ export class AutomationScriptRunner {
     intervalMs: number,
     sessionLabel?: string,
     saveOutput = false,
+    outputDirectory = '',
   ) {
     const scriptName = normalizeAutomationScriptName(name);
     this.sessions.assertInputAllowed(sessionId);
@@ -330,56 +396,75 @@ export class AutomationScriptRunner {
     const interval = Math.max(0, Math.min(60000, Math.trunc(intervalMs)));
     const scriptPath = this.scripts.scriptPath(scriptName, language);
     await access(scriptPath);
+    const python = language === 'python' ? await this.resolvePython() : undefined;
+    const languageLabel = automationScriptTypes[language].label;
     await mkdir(this.logsDirectory, { recursive: true });
+    if (saveOutput && outputDirectory) {
+      const available =
+        path.isAbsolute(outputDirectory) &&
+        (await stat(outputDirectory).catch(() => undefined))?.isDirectory();
+      if (!available) throw new Error('运行输出保存目录不可用，请重新选择目录');
+      await access(outputDirectory, constants.W_OK).catch(() => {
+        throw new Error('运行输出保存目录不可写，请重新选择目录');
+      });
+    }
     const id = randomUUID();
     const pipeName = `ShellXuAutomation-${id.replaceAll('-', '')}`;
     const pipePath = `\\\\.\\pipe\\${pipeName}`;
-    const server = net.createServer();
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(pipePath, () => {
-        server.removeListener('error', reject);
-        resolve();
-      });
-    });
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const logPath = saveOutput
-      ? path.join(this.logsDirectory, `${scriptName}-${timestamp}-${id.slice(0, 8)}.log`)
+      ? path.join(
+          outputDirectory || this.logsDirectory,
+          `${scriptName}-${timestamp}-${id.slice(0, 8)}.log`,
+        )
       : '';
     const bootstrapPath = path.join(
       this.logsDirectory,
-      `.runner-${id}${scriptExtensions[language]}`,
+      `.runner-${id}${automationScriptTypes[language].extension}`,
     );
-    await writeFile(bootstrapPath, `\uFEFF${scriptBootstrap}`, {
+    await writeFile(bootstrapPath, python ? pythonBootstrap : `\uFEFF${scriptBootstrap}`, {
       encoding: 'utf8',
       mode: 0o600,
     });
+    const server = net.createServer();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(pipePath, () => {
+          server.removeListener('error', reject);
+          resolve();
+        });
+      });
+      this.sessions.assertInputAllowed(sessionId);
+      if (this.sessions.view(sessionId).state !== 'connected')
+        throw new Error('目标会话当前未连接');
+    } catch (error) {
+      server.close();
+      await unlink(bootstrapPath).catch(() => {});
+      throw error;
+    }
     const log = saveOutput
       ? createWriteStream(logPath, { encoding: 'utf8', flags: 'wx' })
       : undefined;
-    const executable = path.join(
-      process.env.SystemRoot || 'C:\\Windows',
-      'System32',
-      'WindowsPowerShell',
-      'v1.0',
-      'powershell.exe',
-    );
     const child = spawn(
-      executable,
-      [
-        '-NoLogo',
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        bootstrapPath,
-      ],
+      python?.executable ?? windowsPowerShell(),
+      python
+        ? ['-u', bootstrapPath]
+        : [
+            '-NoLogo',
+            '-NoProfile',
+            '-NonInteractive',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-File',
+            bootstrapPath,
+          ],
       {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
         env: {
           ...process.env,
+          ...(python ? { PYTHONIOENCODING: 'utf-8' } : {}),
           SHELLXU_AUTOMATION_PIPE: pipeName,
           SHELLXU_AUTOMATION_SCRIPT: scriptPath,
         },
@@ -448,7 +533,7 @@ export class AutomationScriptRunner {
     child.stderr.on('data', (text: string) => this.output(run, 'error', text));
     child.on(
       'error',
-      (error) => void this.fail(run, `无法启动 Windows PowerShell：${error.message}`),
+      (error) => void this.fail(run, `无法启动 ${languageLabel}：${error.message}`),
     );
     child.on('exit', () => {
       run.childExited = true;
@@ -465,7 +550,7 @@ export class AutomationScriptRunner {
       void this.finish(
         run,
         status,
-        run.stopping || (code === 0 ? '脚本运行完成' : `PowerShell 退出码：${code}`),
+        run.stopping || (code === 0 ? '脚本运行完成' : `${languageLabel} 退出码：${code}`),
         code ?? undefined,
       );
     });

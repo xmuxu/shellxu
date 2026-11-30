@@ -12,8 +12,12 @@ import { ConfigStore } from '../src/main/store';
 import { TransportRegistry, type TransportContext } from '../src/main/transports/types';
 import { serialProfile, testDirectory, localProfile, sshProfile } from './helpers';
 import { defaults } from '../src/shared/model';
+import { until } from './ssh-server';
 
-async function fixture(closeSerial?: () => Promise<void>) {
+async function fixture(
+  closeSerial?: () => Promise<void>,
+  onWrite?: (index: number, text: string, context: TransportContext) => void,
+) {
   const directory = await testDirectory('agent-');
   const store = new ConfigStore(directory);
   await store.load();
@@ -27,7 +31,9 @@ async function fixture(closeSerial?: () => Promise<void>) {
         const index = contexts.push(context) - 1;
         return {
           write: async (data) => {
-            writes.push({ index, text: data.toString() });
+            const text = data.toString();
+            writes.push({ index, text });
+            onWrite?.(index, text, context);
           },
           close: kind === 'serial' && closeSerial ? closeSerial : () => {},
           pause() {},
@@ -43,13 +49,80 @@ async function fixture(closeSerial?: () => Promise<void>) {
     async () => true,
   );
   const views = [
-    sessions.create(serialProfile({ name: 'same', newline: 'CRLF' })),
+    sessions.create(serialProfile({ name: 'same', newline: 'CRLF', localEcho: Boolean(onWrite) })),
     sessions.create(sshProfile({ name: 'same' })),
     sessions.create(localProfile({ name: 'same' })),
   ];
   for (const view of views) await sessions.connect(view.id, 'secret');
   return { directory, sessions, contexts, writes, views };
 }
+
+test('U-Boot 操作从新输出匹配，立即重复发键，停发后仅回车一次并确认', async () => {
+  let keys = 0;
+  const f = await fixture(undefined, (index, text, context) => {
+    if (index !== 0) return;
+    if (text === 'u' && ++keys === 2) {
+      context.onData(Buffer.from('\x1b[32mSTOP-'));
+      context.onData(Buffer.from('KEY\x1b[0m\r\n'));
+    }
+    if (text === '\r\n') context.onData(Buffer.from('board-uboot=>'));
+  });
+  const c = new AgentController(f.sessions, () => false);
+  c.enable();
+  try {
+    const client = c.addClient('boot test');
+    const sessionId = f.views[0].id;
+    f.contexts[0].onData(Buffer.from('OLD STOP-KEY board-uboot=>\r\n'));
+    const lease: any = await c.dispatch(client, 'acquire_session', { sessionId });
+    const result: any = await c.dispatch(client, 'reboot_into_uboot', {
+      sessionId,
+      leaseId: lease.leaseId,
+      key: 'u',
+      stopText: 'STOP-KEY',
+      successText: 'board-uboot=>',
+      intervalMs: 10,
+      repeatTimeoutMs: 400,
+    });
+    assert.equal(result.status, 'entered_uboot');
+    assert.equal(result.keyWrites, 2);
+    assert.equal(result.enterSent, true);
+    assert.deepEqual(
+      f.writes.map(({ text }) => text),
+      ['reboot\r\n', 'u', 'u', '\r\n'],
+    );
+    assert.match(result.text, /STOP-KEY/);
+    assert.doesNotMatch(result.text, /OLD/);
+    const timeout: any = await c.dispatch(client, 'reboot_into_uboot', {
+      sessionId,
+      leaseId: lease.leaseId,
+      key: 'b',
+      stopText: 'b',
+      repeatTimeoutMs: 100,
+    });
+    // Local echo is visible in the terminal, but it cannot satisfy the stop marker.
+    assert.equal(timeout.status, 'stop_timeout');
+    assert.equal(timeout.enterSent, false);
+    const prior = f.writes.length;
+    const running = c.dispatch(client, 'reboot_into_uboot', {
+      sessionId,
+      leaseId: lease.leaseId,
+      key: 'b',
+      stopText: 'never arrives',
+      intervalMs: 100,
+      repeatTimeoutMs: 1000,
+    });
+    await until(() => f.writes.length >= prior + 2);
+    c.takeover(sessionId);
+    const last = f.writes.length;
+    const cancelled: any = await running;
+    assert.equal(cancelled.status, 'cancelled');
+    assert.equal(cancelled.enterSent, false);
+    assert.equal(f.writes.length, last);
+  } finally {
+    c.dispose();
+    await f.sessions.shutdown();
+  }
+});
 
 test('智能体串口调试：跨块等待、日志标记、状态及原会话重连', async () => {
   let releaseClose!: () => void;
