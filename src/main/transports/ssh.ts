@@ -1,3 +1,4 @@
+import { t } from '../../shared/uiLanguage';
 import { readFile } from 'node:fs/promises';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
@@ -50,7 +51,7 @@ function formatElapsed(milliseconds: number) {
 
 function printTransferSummary(
   ctx: TransportContext,
-  direction: '上传' | '下载',
+  direction: 'upload' | 'download',
   fileName: string,
   transferred: number,
   total: number,
@@ -62,10 +63,21 @@ function printTransferSummary(
   const rate = Math.round((transferred * 1000) / elapsed);
   const percent =
     total > 0 ? Math.min(100, Math.floor((transferred / total) * 100)) : error ? 0 : 100;
-  const result = error ? `失败：${String(error)}` : '完成';
+  const result = error ? t('失败：{0}', String(error)) : t('完成');
   ctx.onData(
     Buffer.from(
-      `\r\nZMODEM ${direction}${result}：${fileName} | ${percent}% | ${formatTransferSize(transferred)} / ${formatTransferSize(total)} | ${formatTransferSize(rate)}/秒 | ${formatElapsed(elapsed)} | 错误 ${errors}\r\n`,
+      t(
+        '\r\nZMODEM {0}{1}：{2} | {3}% | {4} / {5} | {6}/秒 | {7} | 错误 {8}\r\n',
+        direction === 'upload' ? t('上传') : t('下载'),
+        result,
+        fileName,
+        percent,
+        formatTransferSize(transferred),
+        formatTransferSize(total),
+        formatTransferSize(rate),
+        formatElapsed(elapsed),
+        errors,
+      ),
       'utf8',
     ),
   );
@@ -85,14 +97,14 @@ function checkRemoteRzDestination(client: Client, fileName: string): Promise<'ex
       let output = '';
       const timer = setTimeout(() => {
         stream.close();
-        reject(new Error('检查远端文件名超时'));
+        reject(new Error(t('检查远端文件名超时')));
       }, 5000);
       stream.on('data', (data: Buffer) => (output += data.toString()));
       stream.on('close', () => {
         clearTimeout(timer);
         if (output.includes('SHELLXU_EXISTS')) resolve('exists');
         else if (output.includes('SHELLXU_MISSING')) resolve('missing');
-        else reject(new Error('无法确认 rz 当前目录，已停止上传以避免覆盖文件'));
+        else reject(new Error(t('无法确认 rz 当前目录，已停止上传以避免覆盖文件')));
       });
       stream.on('error', (streamError: Error) => {
         clearTimeout(timer);
@@ -113,9 +125,9 @@ export class SshAdapter implements TransportAdapter {
       undefined,
   ) {}
   async open(profile: Profile, ctx: TransportContext): Promise<Transport> {
-    if (profile.kind !== 'ssh') throw new Error('SSH 配置无效');
+    if (profile.kind !== 'ssh') throw new Error(t('SSH 配置无效'));
     const privateKey = profile.auth === 'key' ? await readFile(profile.privateKeyPath) : undefined;
-    if (ctx.signal.aborted) throw new Error('已取消连接');
+    if (ctx.signal.aborted) throw new Error(t('已取消连接'));
     return new Promise((resolve, reject) => {
       const client = new Client();
       let channel: ClientChannel | undefined;
@@ -135,12 +147,12 @@ export class SshAdapter implements TransportAdapter {
         finished = true;
         clearTimeout(timeout);
         ctx.signal.removeEventListener('abort', abort);
-        if (!ready) reject(verificationError || error || new Error('SSH 连接在终端启动前关闭'));
+        if (!ready) reject(verificationError || error || new Error(t('SSH 连接在终端启动前关闭')));
         else ctx.onClose(error);
         client.destroy();
       };
       const abort = () => {
-        fail(new Error('已取消连接'));
+        fail(new Error(t('已取消连接')));
       };
       ctx.signal.addEventListener('abort', abort, { once: true });
       client.on('error', (e) => fail(e));
@@ -172,7 +184,7 @@ export class SshAdapter implements TransportAdapter {
             };
             const writeBytes = (data: Buffer) =>
               new Promise<void>((res, rej) => {
-                if (!channel || finished) return rej(new Error('SSH 已断开'));
+                if (!channel || finished) return rej(new Error(t('SSH 已断开')));
                 channel.write(data, (writeError) => (writeError ? rej(writeError) : res()));
               });
             const sentry = new (Zmodem as any).Sentry({
@@ -190,7 +202,7 @@ export class SshAdapter implements TransportAdapter {
                 writeQueue = writeQueue.then(() => writeBytes(Buffer.from(octets)));
                 writeQueue.catch((sendError) =>
                   ctx.onData(
-                    Buffer.from(`\r\n[ShellXu] ZMODEM 传输失败：${String(sendError)}\r\n`),
+                    Buffer.from(t('\r\n[ShellXu] ZMODEM 传输失败：{0}\r\n', String(sendError))),
                   ),
                 );
               },
@@ -200,7 +212,7 @@ export class SshAdapter implements TransportAdapter {
                   zsession = detection.confirm();
                 } catch (detectError) {
                   ctx.onData(
-                    Buffer.from(`\r\n[ShellXu] 无法启动 ZMODEM：${String(detectError)}\r\n`),
+                    Buffer.from(t('\r\n[ShellXu] 无法启动 ZMODEM：{0}\r\n', String(detectError))),
                   );
                   return;
                 }
@@ -211,7 +223,7 @@ export class SshAdapter implements TransportAdapter {
                   zmodemActive = false;
                 });
                 if (zsession.type === 'send') {
-                  let uploadName = '上传文件';
+                  let uploadName = t('上传文件');
                   let uploadStartedAt = Date.now();
                   let uploadTransferred = 0;
                   let uploadTotal = 0;
@@ -227,22 +239,22 @@ export class SshAdapter implements TransportAdapter {
                       for (const file of files) {
                         const info = await stat(file);
                         uploadName = path.basename(file);
-                        if (!info.isFile()) throw new Error('请选择普通文件');
+                        if (!info.isFile()) throw new Error(t('请选择普通文件'));
                         if (names.has(uploadName))
-                          throw new Error(`所选文件存在同名文件：${uploadName}`);
+                          throw new Error(t('所选文件存在同名文件：{0}', uploadName));
                         names.add(uploadName);
                         const destination = await checkRemoteRzDestination(client, uploadName);
                         if (destination === 'exists') {
                           await zsession.abort?.();
                           printTransferSummary(
                             ctx,
-                            '上传',
+                            'upload',
                             uploadName,
                             0,
                             info.size,
                             Date.now(),
                             0,
-                            new Error('当前目录有同名文件，传输已终止'),
+                            new Error(t('当前目录有同名文件，传输已终止')),
                           );
                           return;
                         }
@@ -266,7 +278,7 @@ export class SshAdapter implements TransportAdapter {
                           files_remaining: entries.length - index,
                           bytes_remaining: remainingBytes,
                         });
-                        if (!offer) throw new Error('远端拒绝接收文件');
+                        if (!offer) throw new Error(t('远端拒绝接收文件'));
                         for await (const chunk of createReadStreamForSsh(file)) {
                           offer.send(chunk);
                           await writeQueue;
@@ -277,7 +289,7 @@ export class SshAdapter implements TransportAdapter {
                         await writeQueue;
                         printTransferSummary(
                           ctx,
-                          '上传',
+                          'upload',
                           uploadName,
                           info.size,
                           info.size,
@@ -293,7 +305,7 @@ export class SshAdapter implements TransportAdapter {
                       await zsession.abort?.();
                       printTransferSummary(
                         ctx,
-                        '上传',
+                        'upload',
                         uploadName,
                         uploadTransferred,
                         uploadTotal,
@@ -347,14 +359,22 @@ export class SshAdapter implements TransportAdapter {
                           output!.once('error', reject);
                           output!.end(resolve);
                         });
-                        printTransferSummary(ctx, '下载', name, transferred, total, startedAt, 0);
+                        printTransferSummary(
+                          ctx,
+                          'download',
+                          name,
+                          transferred,
+                          total,
+                          startedAt,
+                          0,
+                        );
                       } catch (transferError) {
                         output?.destroy();
                         if (accepted) zsession.abort();
                         else offer.skip();
                         printTransferSummary(
                           ctx,
-                          '下载',
+                          'download',
                           name,
                           transferred,
                           total,
@@ -374,7 +394,9 @@ export class SshAdapter implements TransportAdapter {
                     zmodemActive = false;
                     activeZmodemSession = undefined;
                     ctx.onData(
-                      Buffer.from(`\r\n[ShellXu] 无法启动 ZMODEM 接收：${String(startError)}\r\n`),
+                      Buffer.from(
+                        t('\r\n[ShellXu] 无法启动 ZMODEM 接收：{0}\r\n', String(startError)),
+                      ),
                     );
                   }
                 }
@@ -394,7 +416,7 @@ export class SshAdapter implements TransportAdapter {
                 }
                 ctx.onData(
                   Buffer.from(
-                    `\r\n[ShellXu] ZMODEM 协议数据异常，终端连接仍保持：${String(error)}\r\n`,
+                    t('\r\n[ShellXu] ZMODEM 协议数据异常，终端连接仍保持：{0}\r\n', String(error)),
                   ),
                 );
               });
@@ -420,7 +442,7 @@ export class SshAdapter implements TransportAdapter {
             resolve({
               write: (data) => {
                 if (zmodemActive)
-                  return Promise.reject(new Error('ZMODEM 文件传输期间不能发送终端输入'));
+                  return Promise.reject(new Error(t('ZMODEM 文件传输期间不能发送终端输入')));
                 return writeBytes(data);
               },
               cancelTransfer: () => {

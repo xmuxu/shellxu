@@ -1,3 +1,4 @@
+import { t } from '../../shared/uiLanguage';
 import type { LocalSessionMetadata, Profile, SessionView } from '../../shared/model';
 
 export interface Transport {
@@ -28,7 +29,7 @@ export interface TransportAdapter {
 export class TransportRegistry {
   private adapters = new Map<string, TransportAdapter>();
   register(adapter: TransportAdapter) {
-    if (this.adapters.has(adapter.kind)) throw new Error('重复注册连接协议：' + adapter.kind);
+    if (this.adapters.has(adapter.kind)) throw new Error(t('重复注册连接协议：') + adapter.kind);
     this.adapters.set(adapter.kind, adapter);
     return this;
   }
@@ -37,19 +38,19 @@ export class TransportRegistry {
     return this.register({
       kind,
       async open(profile, context) {
-        if (context.signal.aborted) throw new Error('已取消连接');
+        if (context.signal.aborted) throw new Error(t('已取消连接'));
         const adapter = await (pending ??= load().catch((error) => {
           pending = undefined;
           throw error;
         }));
-        if (context.signal.aborted) throw new Error('已取消连接');
+        if (context.signal.aborted) throw new Error(t('已取消连接'));
         return adapter.open(profile, context);
       },
     });
   }
   open(profile: Profile, context: TransportContext) {
     const adapter = this.adapters.get(profile.kind);
-    if (!adapter) throw new Error('不支持的连接协议：' + profile.kind);
+    if (!adapter) throw new Error(t('不支持的连接协议：') + profile.kind);
     return adapter.open(profile, context);
   }
 }

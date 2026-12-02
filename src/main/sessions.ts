@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { randomUUID, createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { stat as statFile } from 'node:fs/promises';
@@ -95,7 +96,7 @@ export class SessionManager {
   async writeStrict(id: string, data: string, owner: string) {
     const s = this.get(id);
     if (s.view.state !== 'connected' || !s.transport)
-      throw new Error('SESSION_DISCONNECTED: 会话未连接');
+      throw new Error(t('SESSION_DISCONNECTED: 会话未连接'));
     await this.write(id, data, owner);
   }
   private sessions = new Map<string, Runtime>();
@@ -275,7 +276,7 @@ export class SessionManager {
   private reserveLogFile(file: string) {
     const key = this.logFileKey(file);
     if (this.reservedLogFiles.has(key))
-      throw new Error('此日志文件正由其他会话使用，请选择不同文件。');
+      throw new Error(t('此日志文件正由其他会话使用，请选择不同文件。'));
     this.reservedLogFiles.add(key);
   }
   private releaseLogFile(file: string) {
@@ -303,7 +304,7 @@ export class SessionManager {
         this.emit({
           type: 'notice',
           id: session.view.id,
-          message: '日志写入失败或积压过多，已停止记录。终端连接不受影响。',
+          message: t('日志写入失败或积压过多，已停止记录。终端连接不受影响。'),
         });
       },
       policy.timestamp,
@@ -381,7 +382,7 @@ export class SessionManager {
             this.emit({
               type: 'notice',
               id,
-              message: '无法重命名现有日志文件，将从新文件继续记录。',
+              message: t('无法重命名现有日志文件，将从新文件继续记录。'),
             });
           }
           // The old log may have been removed externally; start a fresh file at the new label.
@@ -417,7 +418,7 @@ export class SessionManager {
         this.emit({
           type: 'notice',
           id: session.view.id,
-          message: '日志写入失败或积压过多，已停止记录。终端连接不受影响。',
+          message: t('日志写入失败或积压过多，已停止记录。终端连接不受影响。'),
         });
       },
       timestamp,
@@ -428,7 +429,7 @@ export class SessionManager {
   }
   private get(id: string) {
     const session = this.sessions.get(id);
-    if (!session) throw new Error('会话不存在');
+    if (!session) throw new Error(t('会话不存在'));
     return session;
   }
   private publish(s: Runtime) {
@@ -494,7 +495,7 @@ export class SessionManager {
         this.emit({
           type: 'notice',
           id: s.view.id,
-          message: '暂停期间输出超过 8 MB，较早的屏幕内容已丢弃；文本日志不受影响。',
+          message: t('暂停期间输出超过 8 MB，较早的屏幕内容已丢弃；文本日志不受影响。'),
         });
       }
     }
@@ -502,7 +503,7 @@ export class SessionManager {
   async connect(id: string, secret?: string) {
     const s = this.get(id);
     if (s.view.state === 'connecting' || s.view.state === 'connected')
-      throw new Error('会话正在连接或已连接');
+      throw new Error(t('会话正在连接或已连接'));
     const generation = ++s.generation;
     const abort = new AbortController();
     s.abort = abort;
@@ -591,7 +592,7 @@ export class SessionManager {
                   accuracy: command.accuracy,
                 })
                 .catch(() =>
-                  this.emit({ type: 'notice', id, message: '命令历史保存失败，终端不受影响。' }),
+                  this.emit({ type: 'notice', id, message: t('命令历史保存失败，终端不受影响。') }),
                 );
             }
           }
@@ -621,7 +622,11 @@ export class SessionManager {
           const known = this.store.knownHost(p.host, p.port);
           if (known && known !== fingerprint)
             throw new Error(
-              `主机指纹已变化，连接被阻止。原指纹：${known}；当前指纹：${fingerprint}。请联系管理员核实。`,
+              t(
+                '主机指纹已变化，连接被阻止。原指纹：{0}；当前指纹：{1}。请联系管理员核实。',
+                known,
+                fingerprint,
+              ),
             );
           if (known) return current();
           const accepted = await this.trust(p.host, p.port, fingerprint, abort.signal);
@@ -650,15 +655,15 @@ export class SessionManager {
     }
   }
   private errorMessage(error: unknown, secret?: string) {
-    let message = error instanceof Error ? error.message : '连接失败';
-    if (secret) message = message.split(secret).join('[已隐藏]');
+    let message = error instanceof Error ? error.message : t('连接失败');
+    if (secret) message = message.split(secret).join(t('[已隐藏]'));
     if (/All configured authentication methods failed/.test(message))
-      return 'SSH 认证失败，请检查用户名、密码或私钥';
-    if (/Timed out|timeout/i.test(message)) return '连接超时，请检查地址、端口和网络';
-    if (/ECONNREFUSED/.test(message)) return '目标拒绝连接，请检查地址、端口和 SSH 服务';
+      return t('SSH 认证失败，请检查用户名、密码或私钥');
+    if (/Timed out|timeout/i.test(message)) return t('连接超时，请检查地址、端口和网络');
+    if (/ECONNREFUSED/.test(message)) return t('目标拒绝连接，请检查地址、端口和 SSH 服务');
     if (/Access denied|Resource busy|cannot lock/i.test(message))
-      return '串口被占用或无访问权限，请关闭其他串口工具后重试';
-    if (/ENOENT/.test(message)) return '设备或私钥文件不存在，请检查配置';
+      return t('串口被占用或无访问权限，请关闭其他串口工具后重试');
+    if (/ENOENT/.test(message)) return t('设备或私钥文件不存在，请检查配置');
     return message.slice(0, 2000);
   }
   disconnect(id: string) {
@@ -683,7 +688,7 @@ export class SessionManager {
   serialStatus(id: string) {
     const { view, lastSerialDataAt } = this.get(id);
     const p = view.profile;
-    if (p.kind !== 'serial') throw new Error('NOT_SERIAL: 会话不是串口');
+    if (p.kind !== 'serial') throw new Error(t('NOT_SERIAL: 会话不是串口'));
     return {
       sessionId: id,
       state: view.state,
@@ -704,11 +709,11 @@ export class SessionManager {
   async reconnectSerial(id: string, owner: string) {
     this.assertInputAllowed(id, owner);
     const s = this.get(id);
-    if (s.view.profile.kind !== 'serial') throw new Error('NOT_SERIAL: 会话不是串口');
+    if (s.view.profile.kind !== 'serial') throw new Error(t('NOT_SERIAL: 会话不是串口'));
     this.disconnect(id);
     await this.connect(id);
     if (s.view.state !== 'connected')
-      throw new Error(`RECONNECT_FAILED: ${s.view.error || '连接已取消'}`);
+      throw new Error(`RECONNECT_FAILED: ${s.view.error || t('连接已取消')}`);
     return this.serialStatus(id);
   }
   markAgentLog(id: string, marker: string) {
@@ -755,7 +760,7 @@ export class SessionManager {
     const s = this.sessions.get(id);
     if (!s) return;
     if (s.view.state !== 'connected' || !s.transport) return;
-    if (s.fileSender) throw new Error('文件传输期间不能发送终端输入');
+    if (s.fileSender) throw new Error(t('文件传输期间不能发送终端输入'));
     if (s.view.profile.kind === 'serial') {
       const p = s.view.profile;
       const newline = { CR: '\r', LF: '\n', CRLF: '\r\n' }[p.newline];
@@ -765,7 +770,7 @@ export class SessionManager {
       const send = async () => {
         if (s.generation !== generation || s.transport !== transport) return;
         this.assertInputAllowed(id, owner);
-        if (s.fileSender) throw new Error('文件传输期间不能发送终端输入');
+        if (s.fileSender) throw new Error(t('文件传输期间不能发送终端输入'));
         await transport.write(iconv.encode(text, p.encoding));
         if (p.localEcho && s.generation === generation) this.echoSerialInput(s, text);
       };
@@ -818,13 +823,13 @@ export class SessionManager {
   async sendBreak(id: string) {
     this.assertInputAllowed(id);
     const s = this.get(id);
-    if (s.view.state !== 'connected' || !s.transport?.sendBreak) throw new Error('请先连接串口');
+    if (s.view.state !== 'connected' || !s.transport?.sendBreak) throw new Error(t('请先连接串口'));
     await s.transport.sendBreak();
   }
   togglePause(id: string) {
     const s = this.get(id);
     if (s.view.profile.kind !== 'serial' || s.view.state !== 'connected')
-      throw new Error('请先连接串口');
+      throw new Error(t('请先连接串口'));
     if (s.displayPaused) {
       this.resumeDisplay(s);
       this.publish(s);
@@ -847,8 +852,8 @@ export class SessionManager {
     this.assertInputAllowed(id);
     const s = this.get(id);
     if (s.view.profile.kind !== 'serial' || s.view.state !== 'connected' || !s.transport)
-      throw new Error('请先连接串口');
-    if (s.fileSender) throw new Error('已有文件正在发送');
+      throw new Error(t('请先连接串口'));
+    if (s.fileSender) throw new Error(t('已有文件正在发送'));
     const fileInfo = await statFile(file);
     this.assertInputAllowed(id);
     if (s.transferClearTimer) clearTimeout(s.transferClearTimer);
@@ -868,7 +873,19 @@ export class SessionManager {
       const duration = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
         .map((value) => String(value).padStart(2, '0'))
         .join(':');
-      const text = `\r\n${protocol.toUpperCase()} 上传${result}：${basename(file)} | ${percent}% | ${transferred} / ${fileInfo.size} 字节 | ${Math.round((transferred * 1000) / elapsed)} 字节/秒 | ${duration} | 错误 ${(transfer.errors ?? 0) + (result === '失败' ? 1 : 0)}${error ? ` | ${String(error)}` : ''}\r\n`;
+      const text = t(
+        '\r\n{0} 上传{1}：{2} | {3}% | {4} / {5} 字节 | {6} 字节/秒 | {7} | 错误 {8}{9}\r\n',
+        protocol.toUpperCase(),
+        t(result),
+        basename(file),
+        percent,
+        transferred,
+        fileInfo.size,
+        Math.round((transferred * 1000) / elapsed),
+        duration,
+        (transfer.errors ?? 0) + (result === '失败' ? 1 : 0),
+        error ? ` | ${String(error)}` : '',
+      );
       s.logger?.write(text);
       this.resumeDisplay(s);
       this.emitOutput(s, text);
@@ -958,7 +975,7 @@ export class SessionManager {
         this.emit({
           type: 'notice',
           id,
-          message: '日志写入失败或积压过多，已停止记录。终端连接不受影响。',
+          message: t('日志写入失败或积压过多，已停止记录。终端连接不受影响。'),
         });
       },
       this.loggingSettings.timestamp,

@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { basename } from 'node:path';
 import { open, stat } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
@@ -40,16 +41,16 @@ class Inbox {
   async oneOf(expected: number[], timeout = 10000): Promise<number> {
     const deadline = Date.now() + timeout;
     while (true) {
-      if (this.signal.aborted) throw new Error('文件发送已取消');
+      if (this.signal.aborted) throw new Error(t('文件发送已取消'));
       const index = this.bytes.findIndex((b) => expected.includes(b) || b === CAN);
       if (index >= 0) {
         const value = this.bytes[index];
         this.bytes.splice(0, index + 1);
-        if (value === CAN) throw new Error('接收端取消了文件传输');
+        if (value === CAN) throw new Error(t('接收端取消了文件传输'));
         return value;
       }
       const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error('等待接收端响应超时，请确认设备已进入接收模式');
+      if (remaining <= 0) throw new Error(t('等待接收端响应超时，请确认设备已进入接收模式'));
       await new Promise<void>((resolve) => {
         const timer = setTimeout(
           () => {
@@ -109,7 +110,7 @@ export class XYModemSender implements FileSender {
         if (attempt === 9) throw error;
       }
     }
-    throw new Error(`数据块 ${block} 重试次数过多`);
+    throw new Error(t('数据块 {0} 重试次数过多', block));
   }
   private async finish() {
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -117,11 +118,11 @@ export class XYModemSender implements FileSender {
       const reply = await this.inbox.oneOf([ACK, NAK]);
       if (reply === ACK) return;
     }
-    throw new Error('接收端未确认文件结束');
+    throw new Error(t('接收端未确认文件结束'));
   }
   async run() {
     const info = await stat(this.file);
-    if (!info.isFile()) throw new Error('只能发送普通文件');
+    if (!info.isFile()) throw new Error(t('只能发送普通文件'));
     const initial = await this.inbox.oneOf(
       this.protocol === 'ymodem' ? [CRC_REQUEST] : [CRC_REQUEST, NAK],
       30000,
@@ -132,7 +133,7 @@ export class XYModemSender implements FileSender {
       const name = Buffer.from(basename(this.file), 'utf8');
       const size = Buffer.from(String(info.size));
       if (name.length + size.length + 2 > header.length)
-        throw new Error('文件名过长，无法使用 YMODEM 发送');
+        throw new Error(t('文件名过长，无法使用 YMODEM 发送'));
       name.copy(header);
       size.copy(header, name.length + 1);
       await this.sendPacket(0, header, true);
@@ -144,7 +145,7 @@ export class XYModemSender implements FileSender {
       let block = 1;
       let position = 0;
       while (position < info.size) {
-        if (this.controller.signal.aborted) throw new Error('文件发送已取消');
+        if (this.controller.signal.aborted) throw new Error(t('文件发送已取消'));
         const data = Buffer.alloc(blockSize, SUB);
         const { bytesRead } = await handle.read(data, 0, blockSize, position);
         await this.sendPacket(block++, data, this.protocol === 'ymodem' || useCrc);
@@ -201,7 +202,7 @@ export class ZModemSender implements FileSender {
           this.rejectSession(error instanceof Error ? error : new Error(String(error)));
         }
       },
-      on_retract: () => this.rejectSession(new Error('接收端撤回了 ZMODEM 握手')),
+      on_retract: () => this.rejectSession(new Error(t('接收端撤回了 ZMODEM 握手'))),
     });
   }
   consume(data: Buffer) {
@@ -211,17 +212,17 @@ export class ZModemSender implements FileSender {
     if (this.controller.signal.aborted) return;
     this.controller.abort();
     void this.write(Buffer.alloc(8, CAN)).catch(() => {});
-    this.rejectSession(new Error('文件发送已取消'));
+    this.rejectSession(new Error(t('文件发送已取消')));
   }
   async run() {
     const info = await stat(this.file);
-    if (!info.isFile()) throw new Error('只能发送普通文件');
+    if (!info.isFile()) throw new Error(t('只能发送普通文件'));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const session = await Promise.race([
       this.sessionPromise,
       new Promise<never>((_, reject) => {
         timer = setTimeout(
-          () => reject(new Error('等待 ZMODEM 接收端超时，请先让设备进入 rz/接收模式')),
+          () => reject(new Error(t('等待 ZMODEM 接收端超时，请先让设备进入 rz/接收模式'))),
           30000,
         );
       }),
@@ -236,10 +237,10 @@ export class ZModemSender implements FileSender {
       files_remaining: 1,
       bytes_remaining: info.size,
     });
-    if (!offer) throw new Error('接收端拒绝了文件');
+    if (!offer) throw new Error(t('接收端拒绝了文件'));
     let transferred = 0;
     for await (const chunk of createReadStream(this.file, { highWaterMark: 8192 })) {
-      if (this.controller.signal.aborted) throw new Error('文件发送已取消');
+      if (this.controller.signal.aborted) throw new Error(t('文件发送已取消'));
       offer.send(chunk);
       await this.writeQueue;
       transferred += chunk.length;

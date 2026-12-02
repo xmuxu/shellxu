@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import net, { type Socket, type Server } from 'node:net';
 import { existsSync } from 'node:fs';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -20,7 +21,7 @@ export async function secureAgentDirectory(directory: string) {
       windowsHide: true,
     });
     const sid = /S-1-\d+(?:-\d+)+/.exec(stdout)?.[0];
-    if (!sid) throw new Error('无法确定当前 Windows 用户，未启用智能体控制');
+    if (!sid) throw new Error(t('无法确定当前 Windows 用户，未启用智能体控制'));
     await execute('icacls.exe', [directory, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`], {
       windowsHide: true,
     });
@@ -196,7 +197,7 @@ export class AgentServer {
         try {
           request = requestSchema.parse(JSON.parse(line));
         } catch {
-          respond({ id: null, ok: false, error: 'INVALID_REQUEST: 无效 JSON 请求' });
+          respond({ id: null, ok: false, error: t('INVALID_REQUEST: 无效 JSON 请求') });
           socket.destroy();
           return;
         }
@@ -211,7 +212,7 @@ export class AgentServer {
             !request.clientName ||
             !this.controller.enabled
           ) {
-            respond({ id: request.id, ok: false, error: 'UNAUTHORIZED: 认证失败或服务已关闭' });
+            respond({ id: request.id, ok: false, error: t('UNAUTHORIZED: 认证失败或服务已关闭') });
             socket.end();
             return;
           }
@@ -221,7 +222,7 @@ export class AgentServer {
           continue;
         }
         if (!agentMethods.includes(request.method as (typeof agentMethods)[number])) {
-          respond({ id: request.id, ok: false, error: 'UNKNOWN_METHOD: 不支持此操作' });
+          respond({ id: request.id, ok: false, error: t('UNKNOWN_METHOD: 不支持此操作') });
           continue;
         }
         if (++inFlight > 32) {
@@ -238,7 +239,7 @@ export class AgentServer {
                 ok: false,
                 error:
                   error instanceof z.ZodError
-                    ? 'INVALID_ARGUMENT: 参数无效'
+                    ? t('INVALID_ARGUMENT: 参数无效')
                     : String(error instanceof Error ? error.message : error),
               }),
           )

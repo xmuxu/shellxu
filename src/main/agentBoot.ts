@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AnsiTextFilter } from './logger';
 
@@ -68,7 +69,7 @@ export async function rebootIntoUboot(
         io.write(text),
         delay(timeout, undefined, { signal: AbortSignal.any([io.signal, timer.signal]) }).then(
           () => {
-            throw new Error('SERIAL_WRITE_TIMEOUT: 串口写入未在时限内完成');
+            throw new Error(t('SERIAL_WRITE_TIMEOUT: 串口写入未在时限内完成'));
           },
         ),
       ]);

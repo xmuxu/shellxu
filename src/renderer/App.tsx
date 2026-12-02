@@ -1,4 +1,7 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { resolveUiLocale, setUiLocale, t } from '../shared/uiLanguage';
+import {
+  lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties,
+} from 'react';
 import {
   Activity,
   ArrowRight,
@@ -167,6 +170,12 @@ export default function App() {
   profilesRef.current = profiles;
   const bootstrapUpdateRef = useRef<{ profiles?: Profile[]; wallpaperData?: string }>({});
   const [settings, setSettings] = useState<Settings>(defaults);
+  const [systemLanguage, setSystemLanguage] = useState(() => navigator.language);
+  const uiLocale = resolveUiLocale(settings.uiLanguage, systemLanguage);
+  setUiLocale(uiLocale);
+  useEffect(() => {
+    document.documentElement.lang = uiLocale;
+  }, [uiLocale]);
   const appearance = useMemo(() => resolveAppearance(settings), [themeConfigurationKey(settings)]);
   const [sidebarHovered, setSidebarHovered] = useState(false);
   const [sidebarPinned, setSidebarPinned] = useState(false);
@@ -320,6 +329,40 @@ export default function App() {
     });
   }, []);
   const terminals = useRef(new Map<string, TerminalHandle>());
+  const restoreTerminalFocus = useCallback(() => {
+    if (
+      !document.hasFocus() ||
+      document.activeElement !== document.body ||
+      document.querySelector('.modal-backdrop, .modal-loading, .app-menu-dropdown')
+    )
+      return;
+    terminals.current.get(activeIdRef.current)?.focus();
+  }, []);
+  const transientUiOpen = Boolean(
+    appMenu ||
+      dialog ||
+      settingsOpen ||
+      logSettingsOpen ||
+      aboutOpen ||
+      automationOpen ||
+      agentOpen ||
+      historyEntries ||
+      deleteTarget ||
+      closeTarget ||
+      credentialTarget ||
+      fileDrop ||
+      quickCommandDialog ||
+      quickGroupOpen,
+  );
+  useEffect(() => {
+    if (transientUiOpen) return;
+    const frame = requestAnimationFrame(restoreTerminalFocus);
+    window.addEventListener('focus', restoreTerminalFocus);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('focus', restoreTerminalFocus);
+    };
+  }, [transientUiOpen, restoreTerminalFocus]);
   const reconnectRequests = useRef(new Set<string>());
   const closingSessions = useRef(new Set<string>());
   const activeResize = useRef<(() => void) | undefined>(undefined);
@@ -370,7 +413,7 @@ export default function App() {
   };
   useEffect(() => {
     if (!api) {
-      setStartupError('请通过桌面客户端启动 ShellXu：运行 pnpm dev 或 pnpm start。');
+      setStartupError(t('请通过桌面客户端启动 ShellXu：运行 pnpm dev 或 pnpm start。'));
       setLoading(false);
       return;
     }
@@ -381,6 +424,7 @@ export default function App() {
         profilesRef.current = initialProfiles;
         setProfiles(initialProfiles);
         settingsRef.current = data.settings;
+        setSystemLanguage(data.systemLanguage);
         setSettings(data.settings);
         setVersion(data.version);
         const initialWallpaper = bootstrapUpdateRef.current.wallpaperData ?? data.wallpaperData;
@@ -564,7 +608,7 @@ export default function App() {
   };
   const splitFocusedPane = (direction: 'vertical' | 'horizontal') => {
     const leaves = paneEntries(splitLayoutRef.current);
-    if (leaves.length >= 4) return notify('最多支持 4 个分屏窗格');
+    if (leaves.length >= 4) return notify(t('最多支持 4 个分屏窗格'));
     const focused = leaves.find(({ pane }) => pane.id === focusedPaneIdRef.current)?.pane;
     if (!focused) return;
     const area = document.querySelector<HTMLElement>('.terminal-area');
@@ -573,7 +617,7 @@ export default function App() {
     const extent = direction === 'vertical' ? focusedRect?.width : focusedRect?.height;
     const minimum = direction === 'vertical' ? 320 : 200;
     if (!available || !extent || (available * extent) / 100 < minimum * 2)
-      return notify(`当前空间不足以分屏；每个窗格至少需要 ${minimum}px`);
+      return notify(t('当前空间不足以分屏；每个窗格至少需要 {0}px', minimum));
     const newPane: WorkspaceNode = { type: 'pane', id: crypto.randomUUID() };
     const splitId = crypto.randomUUID();
     const next = updatePane(splitLayoutRef.current, focused.id, (pane) => ({
@@ -609,7 +653,7 @@ export default function App() {
     applySplitLayout(next);
   };
   const removePane = (paneId: string): void => {
-    if (paneEntries(splitLayoutRef.current).length <= 1) return notify('至少保留一个终端窗格');
+    if (paneEntries(splitLayoutRef.current).length <= 1) return notify(t('至少保留一个终端窗格'));
     const next = removePaneNode(splitLayoutRef.current, paneId);
     if (!next) return;
     const nextPane = paneEntries(next)[0].pane;
@@ -755,8 +799,8 @@ export default function App() {
         if (!plan)
           return notify(
             tabsRef.current.length < 2
-              ? '至少打开两个标签才能分屏'
-              : '当前无法在此处分屏，最多支持 4 个窗格',
+              ? t('至少打开两个标签才能分屏')
+              : t('当前无法在此处分屏，最多支持 4 个窗格'),
           );
         const area = document.querySelector<HTMLElement>('.terminal-area');
         const entry = paneEntries(plan.layout).find(({ pane }) => pane.id === plan.paneId)!;
@@ -765,7 +809,7 @@ export default function App() {
           (area.clientWidth * entry.rect.width) / 100 < 320 ||
           (area.clientHeight * entry.rect.height) / 100 < 200
         )
-          return notify('当前空间不足以分屏；每个窗格至少需要 320 × 200px');
+          return notify(t('当前空间不足以分屏；每个窗格至少需要 320 × 200px'));
         focusedPaneIdRef.current = plan.paneId;
         setFocusedPaneId(plan.paneId);
         activeIdRef.current = sessionId;
@@ -967,14 +1011,14 @@ export default function App() {
     const duplicate = {
       ...profile,
       id: crypto.randomUUID(),
-      name: (profile.name + ' 副本').slice(0, 100),
+      name: (profile.name + t(' 副本')).slice(0, 100),
       ...(profile.kind === 'ssh' ? { remember: false } : {}),
     };
     const saved = await api.saveProfile(duplicate);
     profilesRef.current = saved;
     setProfiles(saved);
     setMenuId('');
-    notify('已复制连接配置，未复制凭据');
+    notify(t('已复制连接配置，未复制凭据'));
   };
   const filtered = profiles.filter((p) =>
     `${p.name} ${p.group} ${
@@ -1119,7 +1163,7 @@ export default function App() {
     focusTerminal = true,
   ) => {
     if (!active || active.state !== 'connected') {
-      notify('请先连接当前会话');
+      notify(t('请先连接当前会话'));
       return;
     }
     if (!command && !sendEnter) return;
@@ -1154,31 +1198,38 @@ export default function App() {
   };
   const releaseMenuFocus = (event: React.MouseEvent<HTMLElement>) => {
     const button = (event.target as HTMLElement).closest('button');
-    if (button) button.blur();
+    if (button) {
+      button.blur();
+      requestAnimationFrame(restoreTerminalFocus);
+    }
   };
   if (loading)
     return (
       <div className="startup">
         <LoaderCircle size={28} className="spin" />
-        <p>正在打开 ShellXu…</p>
+        <p>{t('正在打开 ShellXu…')}</p>
       </div>
     );
   if (startupError)
     return (
       <div className="startup">
         <TerminalIcon size={36} />
-        <h2>ShellXu 无法启动</h2>
+        <h2>{t('ShellXu 无法启动')}</h2>
         <p role="alert">{startupError}</p>
       </div>
     );
   const windowControls = () => (
-    <div className="window-controls" aria-label="窗口控制">
-      <button aria-label="最小化" title="最小化" onClick={() => run(api.minimizeWindow())}>
+    <div className="window-controls" aria-label={t('窗口控制')}>
+      <button
+        aria-label={t('最小化')}
+        title={t('最小化')}
+        onClick={() => run(api.minimizeWindow())}
+      >
         <Minus size={16} />
       </button>
       <button
-        aria-label={maximized ? '还原窗口' : '最大化'}
-        title={maximized ? '还原窗口' : '最大化'}
+        aria-label={maximized ? t('还原窗口') : t('最大化')}
+        title={maximized ? t('还原窗口') : t('最大化')}
         onClick={() =>
           void api
             .toggleMaximizeWindow()
@@ -1190,8 +1241,8 @@ export default function App() {
       </button>
       <button
         className="window-close"
-        aria-label="关闭窗口"
-        title="关闭"
+        aria-label={t('关闭窗口')}
+        title={t('关闭')}
         onClick={() => run(api.closeWindow())}
       >
         <X size={17} />
@@ -1223,7 +1274,7 @@ export default function App() {
       {settings.menuBarVisible && (
         <nav
           className="app-menu-bar"
-          aria-label="应用菜单"
+          aria-label={t('应用菜单')}
           onClickCapture={releaseMenuFocus}
           onClick={(event) => {
             event.stopPropagation();
@@ -1235,7 +1286,7 @@ export default function App() {
               className={appMenu === 'session' ? 'active' : ''}
               onClick={() => setAppMenu(appMenu === 'session' ? '' : 'session')}
             >
-              会话
+              {t('会话')}{' '}
             </button>
             {appMenu === 'session' && (
               <div className="app-menu-dropdown">
@@ -1245,17 +1296,17 @@ export default function App() {
                     setDialog({ mode: 'new' });
                   }}
                 >
-                  新建连接 <kbd>Ctrl+N</kbd>
+                  {t('新建连接')} <kbd>Ctrl+N</kbd>
                 </button>
                 <span className="menu-separator" />
                 <button
                   onClick={() => {
                     setAppMenu('');
-                    run(api.exportConfig().then((saved) => saved && notify('配置已导出', 1000)));
+                    run(api.exportConfig().then((saved) => saved && notify(t('配置已导出'), 1000)));
                   }}
                 >
                   <span className="menu-item-label">
-                    <FileDown size={14} /> 导出配置
+                    <FileDown size={14} /> {t('导出配置')}{' '}
                   </span>
                 </button>
                 <button
@@ -1267,13 +1318,13 @@ export default function App() {
                         profilesRef.current = result.profiles;
                         setProfiles(result.profiles);
                         await persistSettings(result.settings);
-                        notify('配置已导入；密码和私钥口令需重新输入');
+                        notify(t('配置已导入；密码和私钥口令需重新输入'));
                       }),
                     );
                   }}
                 >
                   <span className="menu-item-label">
-                    <FileUp size={14} /> 导入配置
+                    <FileUp size={14} /> {t('导入配置')}{' '}
                   </span>
                 </button>
                 <span className="menu-separator" />
@@ -1290,8 +1341,8 @@ export default function App() {
                   }}
                 >
                   {active?.state === 'connected' || active?.state === 'connecting'
-                    ? '断开当前会话'
-                    : '重新连接当前会话'}
+                    ? t('断开当前会话')
+                    : t('重新连接当前会话')}
                 </button>
               </div>
             )}
@@ -1301,7 +1352,7 @@ export default function App() {
               className={appMenu === 'edit' ? 'active' : ''}
               onClick={() => setAppMenu(appMenu === 'edit' ? '' : 'edit')}
             >
-              编辑
+              {t('编辑')}{' '}
             </button>
             {appMenu === 'edit' && (
               <div className="app-menu-dropdown">
@@ -1312,7 +1363,7 @@ export default function App() {
                     setAppMenu('');
                   }}
                 >
-                  全选 <kbd>Ctrl+A</kbd>
+                  {t('全选')} <kbd>Ctrl+A</kbd>
                 </button>
                 <button
                   disabled={!active}
@@ -1320,11 +1371,11 @@ export default function App() {
                     if (!active) return;
                     const terminal = terminals.current.get(active.id);
                     if (terminal && !terminal.copySelection())
-                      notify('请先在终端中选择要复制的内容');
+                      notify(t('请先在终端中选择要复制的内容'));
                     setAppMenu('');
                   }}
                 >
-                  复制 <kbd>Ctrl+Shift+C</kbd>
+                  {t('复制')} <kbd>Ctrl+Shift+C</kbd>
                 </button>
                 <label className="edit-menu-option" onClick={(event) => event.stopPropagation()}>
                   <input
@@ -1334,7 +1385,7 @@ export default function App() {
                       void persistSettings({ ...settings, copyOnSelect: event.target.checked })
                     }
                   />
-                  <span>选中即复制</span>
+                  <span>{t('选中即复制')}</span>
                 </label>
                 <span className="menu-separator" />
                 <button
@@ -1344,7 +1395,7 @@ export default function App() {
                     setAppMenu('');
                   }}
                 >
-                  粘贴 <kbd>Ctrl+Shift+V</kbd>
+                  {t('粘贴')} <kbd>Ctrl+Shift+V</kbd>
                 </button>
                 <button
                   disabled={!active}
@@ -1353,7 +1404,7 @@ export default function App() {
                     setAppMenu('');
                   }}
                 >
-                  查找 <kbd>Ctrl+Shift+F</kbd>
+                  {t('查找')} <kbd>Ctrl+Shift+F</kbd>
                 </button>
                 <span className="menu-separator" />
                 <button
@@ -1361,20 +1412,20 @@ export default function App() {
                   onClick={() => {
                     if (active) terminals.current.get(active.id)?.clear();
                     setAppMenu('');
-                    if (active) notify(`已清除“${displayTabName(active)}”的终端缓冲区`);
+                    if (active) notify(t('已清除“{0}”的终端缓冲区', displayTabName(active)));
                   }}
                 >
-                  清除当前终端缓冲区
+                  {t('清除当前终端缓冲区')}{' '}
                 </button>
                 <button
                   disabled={!tabs.length}
                   onClick={() => {
                     terminals.current.forEach((terminal) => terminal.clear());
                     setAppMenu('');
-                    notify(`已清除 ${tabs.length} 个终端的缓冲区`);
+                    notify(t('已清除 {0} 个终端的缓冲区', tabs.length));
                   }}
                 >
-                  清除全部终端缓冲区
+                  {t('清除全部终端缓冲区')}{' '}
                 </button>
               </div>
             )}
@@ -1384,7 +1435,7 @@ export default function App() {
               className={appMenu === 'view' ? 'active' : ''}
               onClick={() => setAppMenu(appMenu === 'view' ? '' : 'view')}
             >
-              视图
+              {t('视图')}{' '}
             </button>
             {appMenu === 'view' && (
               <div className="app-menu-dropdown">
@@ -1398,7 +1449,7 @@ export default function App() {
                   <span className="menu-check">
                     <Columns2 size={14} />
                   </span>
-                  <span className="menu-label">左右分屏</span>
+                  <span className="menu-label">{t('左右分屏')}</span>
                 </button>
                 <button
                   disabled={!active || currentPanes.length >= 4}
@@ -1410,7 +1461,7 @@ export default function App() {
                   <span className="menu-check">
                     <Rows2 size={14} />
                   </span>
-                  <span className="menu-label">上下分屏</span>
+                  <span className="menu-label">{t('上下分屏')}</span>
                 </button>
                 <button
                   disabled={currentPanes.length <= 1}
@@ -1420,7 +1471,7 @@ export default function App() {
                   }}
                 >
                   <span className="menu-check" />
-                  <span className="menu-label">恢复单窗格</span>
+                  <span className="menu-label">{t('恢复单窗格')}</span>
                 </button>
                 <span className="menu-separator" />
                 <button
@@ -1434,7 +1485,7 @@ export default function App() {
                   <span className="menu-check">
                     {settings.commandWindowVisible && <Check size={14} />}
                   </span>
-                  <span className="menu-label">显示命令窗口</span>
+                  <span className="menu-label">{t('显示命令窗口')}</span>
                 </button>
                 <button
                   onClick={() => {
@@ -1447,7 +1498,7 @@ export default function App() {
                   <span className="menu-check">
                     {settings.quickCommandsVisible && <Check size={14} />}
                   </span>
-                  <span className="menu-label">显示快捷命令栏</span>
+                  <span className="menu-label">{t('显示快捷命令栏')}</span>
                 </button>
                 <span className="menu-separator" />
                 <button
@@ -1456,7 +1507,7 @@ export default function App() {
                     setAppMenu('');
                   }}
                 >
-                  偏好设置
+                  {t('偏好设置')}{' '}
                 </button>
               </div>
             )}
@@ -1466,7 +1517,7 @@ export default function App() {
               className={appMenu === 'tools' ? 'active' : ''}
               onClick={() => setAppMenu(appMenu === 'tools' ? '' : 'tools')}
             >
-              工具
+              {t('工具')}{' '}
             </button>
             {appMenu === 'tools' && (
               <div className="app-menu-dropdown">
@@ -1476,7 +1527,7 @@ export default function App() {
                     setAutomationOpen(true);
                   }}
                 >
-                  自动化脚本
+                  {t('自动化脚本')}{' '}
                 </button>
                 <button
                   onClick={() => {
@@ -1484,7 +1535,7 @@ export default function App() {
                     setAgentOpen(true);
                   }}
                 >
-                  智能体控制
+                  {t('智能体控制')}{' '}
                 </button>
                 <button
                   onClick={() => {
@@ -1492,7 +1543,7 @@ export default function App() {
                     setLogSettingsOpen(true);
                   }}
                 >
-                  日志
+                  {t('日志')}{' '}
                 </button>
               </div>
             )}
@@ -1504,7 +1555,7 @@ export default function App() {
                 setAboutOpen(true);
               }}
             >
-              关于
+              {t('关于')}{' '}
             </button>
           </div>
           {windowControls()}
@@ -1514,22 +1565,22 @@ export default function App() {
         <div className="header-actions">
           <button
             className="button secondary compact"
-            aria-label={settings.menuBarVisible ? '隐藏菜单栏' : '显示菜单栏'}
-            title={settings.menuBarVisible ? '隐藏菜单栏' : '显示菜单栏'}
+            aria-label={settings.menuBarVisible ? t('隐藏菜单栏') : t('显示菜单栏')}
+            title={settings.menuBarVisible ? t('隐藏菜单栏') : t('显示菜单栏')}
             onClick={() => {
               setAppMenu('');
               run(saveSettingsPatch({ menuBarVisible: !settings.menuBarVisible }));
             }}
           >
             <Menu size={15} />
-            {settings.menuBarVisible ? '隐藏菜单' : '显示菜单'}
+            {settings.menuBarVisible ? t('隐藏菜单') : t('显示菜单')}
           </button>
           <button
             className="button primary compact new-connection-button"
             onClick={() => setDialog({ mode: 'new' })}
           >
             <Plus size={16} />
-            新建连接
+            {t('新建连接')}{' '}
           </button>
           <button
             className="button secondary compact"
@@ -1548,7 +1599,9 @@ export default function App() {
             ) : (
               <RotateCw size={15} />
             )}
-            {active && ['connecting', 'connected'].includes(active.state) ? '断开连接' : '重新连接'}
+            {active && ['connecting', 'connected'].includes(active.state)
+              ? t('断开连接')
+              : t('重新连接')}
           </button>
         </div>
         {!settings.menuBarVisible && windowControls()}
@@ -1564,8 +1617,8 @@ export default function App() {
         >
           <button
             className="sidebar-collapsed-label"
-            aria-label="展开会话管理"
-            title="停留约 0.5 秒以展开会话管理"
+            aria-label={t('展开会话管理')}
+            title={t('停留约 0.5 秒以展开会话管理')}
             onMouseEnter={scheduleSidebarExpand}
             onMouseLeave={cancelSidebarExpand}
             onClick={() => {
@@ -1573,23 +1626,23 @@ export default function App() {
               setSidebarHovered(true);
             }}
           >
-            会话管理
+            {t('会话管理')}
           </button>
           <div className="sidebar-heading">
-            <span>会话管理</span>
+            <span>{t('会话管理')}</span>
             <span className="count-badge">{profiles.length}</span>
             <div className="sidebar-heading-actions">
               <button
                 className="icon-button"
-                title="新建连接"
+                title={t('新建连接')}
                 onClick={() => setDialog({ mode: 'new' })}
               >
                 <Plus size={17} />
               </button>
               <button
                 className={'icon-button sidebar-pin-button' + (sidebarPinned ? ' pinned' : '')}
-                title={sidebarPinned ? '取消固定会话管理' : '固定会话管理'}
-                aria-label={sidebarPinned ? '取消固定会话管理' : '固定会话管理'}
+                title={sidebarPinned ? t('取消固定会话管理') : t('固定会话管理')}
+                aria-label={sidebarPinned ? t('取消固定会话管理') : t('固定会话管理')}
                 aria-pressed={sidebarPinned}
                 onClick={() => {
                   setSidebarPinned((pinned) => !pinned);
@@ -1603,8 +1656,8 @@ export default function App() {
           <div className="sidebar-search">
             <Search size={15} />
             <input
-              aria-label="搜索会话"
-              placeholder="搜索名称或地址…"
+              aria-label={t('搜索会话')}
+              placeholder={t('搜索名称或地址…')}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             />
@@ -1614,13 +1667,15 @@ export default function App() {
             {!profiles.length && (
               <div className="sidebar-empty">
                 <Folder size={28} strokeWidth={1.3} />
-                <p>还没有保存的会话</p>
+                <p>{t('还没有保存的会话')}</p>
                 <button onClick={() => setDialog({ mode: 'new' })}>
-                  创建第一个连接 <Plus size={13} />
+                  {t('创建第一个连接')} <Plus size={13} />
                 </button>
               </div>
             )}
-            {!!profiles.length && !filtered.length && <p className="no-results">没有匹配的会话</p>}
+            {!!profiles.length && !filtered.length && (
+              <p className="no-results">{t('没有匹配的会话')}</p>
+            )}
             {groups.map((group) => (
               <div className="session-group" key={group}>
                 <button
@@ -1636,7 +1691,7 @@ export default function App() {
                 >
                   {collapsed.has(group) ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
                   <Folder size={14} />
-                  <span>{group}</span>
+                  <span>{group === '默认分组' ? t('默认分组') : group}</span>
                   <small>{filtered.filter((p) => (p.group || '默认分组') === group).length}</small>
                 </button>
                 {!collapsed.has(group) &&
@@ -1653,7 +1708,7 @@ export default function App() {
                           className="session-open"
                           onDoubleClick={() => openSaved(profile)}
                           onClick={() => setMenuId('')}
-                          title="双击连接"
+                          title={t('双击连接')}
                         >
                           <span className={'protocol-icon ' + profile.kind}>
                             {profile.kind === 'ssh' ? (
@@ -1680,7 +1735,7 @@ export default function App() {
                         </button>
                         <button
                           className="session-menu-toggle"
-                          aria-label={`操作 ${profile.name}`}
+                          aria-label={t('操作 {0}', profile.name)}
                           onClick={(e) => {
                             e.stopPropagation();
                             setMenuId(menuId === profile.id ? '' : profile.id);
@@ -1692,7 +1747,7 @@ export default function App() {
                           <div className="context-menu" onClick={(e) => e.stopPropagation()}>
                             <button onClick={() => openSaved(profile)}>
                               <Plug size={15} />
-                              连接
+                              {t('连接')}{' '}
                             </button>
                             <button
                               onClick={() => {
@@ -1701,11 +1756,11 @@ export default function App() {
                               }}
                             >
                               <Pencil size={15} />
-                              编辑
+                              {t('编辑')}{' '}
                             </button>
                             <button onClick={() => run(copy(profile))}>
                               <Copy size={15} />
-                              复制配置
+                              {t('复制配置')}{' '}
                             </button>
                             <button
                               className="danger-text"
@@ -1715,7 +1770,7 @@ export default function App() {
                               }}
                             >
                               <Trash2 size={15} />
-                              删除
+                              {t('删除')}{' '}
                             </button>
                           </div>
                         )}
@@ -1725,20 +1780,24 @@ export default function App() {
             ))}
           </div>
           <div className="sidebar-footer">
-            <button aria-label="偏好设置" title="偏好设置" onClick={() => setSettingsOpen(true)}>
+            <button
+              aria-label={t('偏好设置')}
+              title={t('偏好设置')}
+              onClick={() => setSettingsOpen(true)}
+            >
               <SettingsIcon size={17} />
-              <span>偏好设置</span>
+              <span>{t('偏好设置')}</span>
             </button>
           </div>
           <div className="sidebar-resizer" onPointerDown={dragSidebar} />
         </aside>
         <section className="main-panel">
-          <nav className="tab-bar" aria-label="终端标签页">
+          <nav className="tab-bar" aria-label={t('终端标签页')}>
             <div className="tabs">
               {tabs.length === 0 ? (
                 <span className="welcome-tab">
                   <TerminalIcon size={15} />
-                  工作台
+                  {t('工作台')}{' '}
                 </span>
               ) : (
                 tabs.map((tab) => (
@@ -1771,7 +1830,7 @@ export default function App() {
                     <button
                       className="tab-select"
                       aria-label={displayTabName(tab)}
-                      title="双击或右键编辑标签属性"
+                      title={t('双击或右键编辑标签属性')}
                       onPointerDown={(event) => beginTabDrag(tab.id, event)}
                       onClick={() => {
                         if (
@@ -1802,8 +1861,8 @@ export default function App() {
                       <span className="tab-label">
                         <strong>{displayTabName(tab)}</strong>
                         {tab.agentControl && (
-                          <span className="agent-tab-indicator" title="智能体控制中">
-                            智能体控制中
+                          <span className="agent-tab-indicator" title={t('智能体控制中')}>
+                            {t('智能体控制中')}{' '}
                           </span>
                         )}
                       </span>
@@ -1811,7 +1870,7 @@ export default function App() {
                     {tab.id === activeId && (
                       <button
                         className="tab-close"
-                        aria-label={`关闭 ${displayTabName(tab)}`}
+                        aria-label={t('关闭 {0}', displayTabName(tab))}
                         onClick={() => setCloseTarget(tab)}
                       >
                         <X size={13} />
@@ -1831,14 +1890,14 @@ export default function App() {
                       : `${active.profile.shell}${active.currentCwd || active.profile.cwd ? ` / ${active.currentCwd || active.profile.cwd}` : ''}`}
                 </span>
                 <span className={'connection-badge ' + active.state}>
-                  {stateLabels[active.state]}
+                  {t(stateLabels[active.state])}
                 </span>
               </div>
             )}
             {active && (
               <div className="tab-bar-tools">
                 <button
-                  title="搜索终端 (Ctrl+Shift+F)"
+                  title={t('搜索终端 (Ctrl+Shift+F)')}
                   onClick={() => terminals.current.get(active.id)?.search()}
                 >
                   <Search size={15} />
@@ -1846,8 +1905,8 @@ export default function App() {
                 {active.profile.kind === 'serial' && (
                   <>
                     <button
-                      aria-label="串口工具菜单"
-                      title="更多串口工具"
+                      aria-label={t('串口工具菜单')}
+                      title={t('更多串口工具')}
                       className={terminalMenuOpen ? 'active' : ''}
                       onClick={(event) => {
                         event.stopPropagation();
@@ -1867,7 +1926,7 @@ export default function App() {
                           }}
                         >
                           {active.displayPaused ? <Play size={15} /> : <Pause size={15} />}
-                          {active.displayPaused ? '继续显示串口输出' : '暂停显示串口输出'}
+                          {active.displayPaused ? t('继续显示串口输出') : t('暂停显示串口输出')}
                         </button>
                         <button
                           disabled={active.state !== 'connected'}
@@ -1877,7 +1936,7 @@ export default function App() {
                           }}
                         >
                           <Activity size={15} />
-                          发送 Break
+                          {t('发送 Break')}{' '}
                         </button>
                       </div>
                     )}
@@ -1886,8 +1945,8 @@ export default function App() {
                 {active.profile.kind === 'local' && (
                   <>
                     <button
-                      aria-label="本地终端工具菜单"
-                      title="当前目录与历史"
+                      aria-label={t('本地终端工具菜单')}
+                      title={t('当前目录与历史')}
                       className={terminalMenuOpen ? 'active' : ''}
                       onClick={(event) => {
                         event.stopPropagation();
@@ -1900,7 +1959,7 @@ export default function App() {
                       <div className="terminal-menu" onClick={(event) => event.stopPropagation()}>
                         <button onClick={openHistory}>
                           <Search size={15} />
-                          命令历史 (Ctrl+R)
+                          {t('命令历史 (Ctrl+R)')}{' '}
                         </button>
                         <button
                           disabled={!localExplorerPath(active)}
@@ -1909,14 +1968,14 @@ export default function App() {
                           }
                         >
                           <Copy size={15} />
-                          复制当前目录
+                          {t('复制当前目录')}{' '}
                         </button>
                         <button
                           disabled={!localExplorerPath(active)}
                           onClick={() => run(api.openPath(localExplorerPath(active)))}
                         >
                           <Folder size={15} />
-                          在资源管理器打开
+                          {t('在资源管理器打开')}{' '}
                         </button>
                         <button
                           disabled={!active.currentCwd && !activeLocal?.cwd}
@@ -1934,7 +1993,7 @@ export default function App() {
                           }}
                         >
                           <Plus size={15} />
-                          以当前目录复制新标签
+                          {t('以当前目录复制新标签')}{' '}
                         </button>
                       </div>
                     )}
@@ -1948,10 +2007,10 @@ export default function App() {
               {active.displayPaused && (
                 <div className="display-paused" role="status">
                   <Pause size={14} />
-                  <span>屏幕显示已暂停；串口仍在接收，文本日志仍会继续写入。</span>
+                  <span>{t('屏幕显示已暂停；串口仍在接收，文本日志仍会继续写入。')}</span>
                   <button onClick={() => run(api.togglePause(active.id))}>
                     <Play size={13} />
-                    继续显示
+                    {t('继续显示')}{' '}
                   </button>
                 </div>
               )}
@@ -1966,7 +2025,7 @@ export default function App() {
                       }}
                     >
                       <KeyRound size={14} />
-                      重新输入凭据
+                      {t('重新输入凭据')}{' '}
                     </button>
                   )}
                 </div>
@@ -1982,7 +2041,7 @@ export default function App() {
                   <div
                     className="tab-split-preview"
                     role="status"
-                    aria-label="标签分屏预览"
+                    aria-label={t('标签分屏预览')}
                     style={{
                       left: `${entry.rect.left + entry.rect.width / 2}%`,
                       top: `${entry.rect.top}%`,
@@ -1990,7 +2049,7 @@ export default function App() {
                       height: `${entry.rect.height}%`,
                     }}
                   >
-                    <span>松开在右侧分屏</span>
+                    <span>{t('松开在右侧分屏')}</span>
                   </div>
                 );
               })()}
@@ -2001,7 +2060,7 @@ export default function App() {
                 return (
                   <Suspense
                     key={tab.id}
-                    fallback={<div className="terminal-loading">正在准备终端…</div>}
+                    fallback={<div className="terminal-loading">{t('正在准备终端…')}</div>}
                   >
                     <TerminalPane
                       key={tab.id}
@@ -2070,22 +2129,22 @@ export default function App() {
                   >
                     <button
                       className="pane-close"
-                      title="关闭窗格"
-                      aria-label="关闭窗格"
+                      title={t('关闭窗格')}
+                      aria-label={t('关闭窗格')}
                       onClick={() => removePane(pane.id)}
                     >
                       <X size={15} />
                     </button>
                     <div className="empty-pane-content">
                       <TerminalIcon size={28} />
-                      <strong>选择要显示的会话</strong>
+                      <strong>{t('选择要显示的会话')}</strong>
                       <select
-                        aria-label="选择会话"
+                        aria-label={t('选择会话')}
                         value=""
                         onChange={(event) => setPaneSession(pane.id, event.target.value)}
                       >
                         <option value="" disabled>
-                          选择已打开的会话…
+                          {t('选择已打开的会话…')}{' '}
                         </option>
                         {tabs
                           .filter(
@@ -2099,7 +2158,7 @@ export default function App() {
                           ))}
                       </select>
                       <button className="empty-pane-new" onClick={() => setDialog({ mode: 'new' })}>
-                        <Plus size={15} /> 新建连接
+                        <Plus size={15} /> {t('新建连接')}{' '}
                       </button>
                     </div>
                   </div>
@@ -2133,8 +2192,8 @@ export default function App() {
                   <button
                     key={`close-${pane.id}`}
                     className="pane-close"
-                    title="关闭窗格"
-                    aria-label="关闭窗格"
+                    title={t('关闭窗格')}
+                    aria-label={t('关闭窗格')}
                     style={{
                       left: `calc(${rect.left + rect.width}% - 30px)`,
                       top: `calc(${rect.top}% + 8px)`,
@@ -2156,26 +2215,25 @@ export default function App() {
                   <span className="hero-spark" />
                 </div>
                 <h1>
-                  连接，从这里开始<span>。</span>
+                  {t('连接，从这里开始')}
+                  <span>。</span>
                 </h1>
                 <p className="welcome-description">
-                  远程服务器与本地设备，在同一个工作空间。
-                  <br />
-                  选择一种连接方式，开始你的终端会话。
+                  {t('远程服务器与本地设备，在同一个工作空间。')} <br />
+                  {t('选择一种连接方式，开始你的终端会话。')}{' '}
                 </p>
                 <div className="connection-cards">
                   <button onClick={() => setDialog({ mode: 'new' })}>
                     <span className="card-icon ssh">
                       <Server size={23} />
                     </span>
-                    <strong>SSH 连接</strong>
+                    <strong>{t('SSH 连接')}</strong>
                     <p>
-                      安全连接 Linux 服务器
-                      <br />
-                      支持密码与私钥认证
+                      {t('安全连接 Linux 服务器')} <br />
+                      {t('支持密码与私钥认证')}{' '}
                     </p>
                     <span className="card-link">
-                      新建 SSH 会话 <ArrowRight size={15} />
+                      {t('新建 SSH 会话')} <ArrowRight size={15} />
                     </span>
                   </button>
                   <button
@@ -2205,14 +2263,13 @@ export default function App() {
                     <span className="card-icon serial">
                       <Cable size={23} />
                     </span>
-                    <strong>串口连接</strong>
+                    <strong>{t('串口连接')}</strong>
                     <p>
-                      连接开发板与串口设备
-                      <br />
-                      灵活配置通信参数
+                      {t('连接开发板与串口设备')} <br />
+                      {t('灵活配置通信参数')}{' '}
                     </p>
                     <span className="card-link">
-                      新建串口会话 <ArrowRight size={15} />
+                      {t('新建串口会话')} <ArrowRight size={15} />
                     </span>
                   </button>
                   <button
@@ -2239,36 +2296,37 @@ export default function App() {
                     <span className="card-icon local">
                       <TerminalIcon size={23} />
                     </span>
-                    <strong>本地终端</strong>
+                    <strong>{t('本地终端')}</strong>
                     <p>
                       PowerShell、CMD、WSL
-                      <br />与 Git Bash
+                      <br />
+                      {t('与 Git Bash')}{' '}
                     </p>
                     <span className="card-link">
-                      新建本地终端 <ArrowRight size={15} />
+                      {t('新建本地终端')} <ArrowRight size={15} />
                     </span>
                   </button>
                 </div>
                 <div className="welcome-tips">
                   <Keyboard size={16} />
                   <span>
-                    复制 <kbd>Ctrl Shift C</kbd>
+                    {t('复制')} <kbd>Ctrl Shift C</kbd>
                   </span>
                   <span>
-                    粘贴 <kbd>Ctrl Shift V</kbd>
+                    {t('粘贴')} <kbd>Ctrl Shift V</kbd>
                   </span>
                   <span>
-                    搜索 <kbd>Ctrl Shift F</kbd>
+                    {t('搜索')} <kbd>Ctrl Shift F</kbd>
                   </span>
                 </div>
                 <div className="welcome-privacy">
                   <ShieldCheck size={14} />
-                  配置本地保存 · 凭据由 Windows 安全保管
+                  {t('配置本地保存 · 凭据由 Windows 安全保管')}{' '}
                 </div>
               </div>
             )}
             {active?.transfer && (
-              <div className="transfer-progress-overlay" aria-label="文件传输进度">
+              <div className="transfer-progress-overlay" aria-label={t('文件传输进度')}>
                 <TransferStatusRow
                   key={`transfer-${active.id}`}
                   tab={active}
@@ -2281,7 +2339,7 @@ export default function App() {
           {(settings.commandWindowVisible || settings.quickCommandsVisible) && tabs.length > 0 && (
             <section
               className={`command-window${!settings.commandWindowVisible ? ' quick-only' : ''}`}
-              aria-label={settings.commandWindowVisible ? '命令窗口' : '快捷命令栏'}
+              aria-label={settings.commandWindowVisible ? t('命令窗口') : t('快捷命令栏')}
               style={{
                 height: settings.commandWindowVisible
                   ? settings.commandWindowHeight + (settings.quickCommandsVisible ? 35 : 0)
@@ -2303,7 +2361,7 @@ export default function App() {
                 <div
                   className="command-window-resizer"
                   role="separator"
-                  aria-label="调整命令窗口高度"
+                  aria-label={t('调整命令窗口高度')}
                   aria-orientation="horizontal"
                   onPointerDown={dragCommandWindow}
                 />
@@ -2312,17 +2370,17 @@ export default function App() {
                 <div className="quick-command-row">
                   <button
                     className="new-quick-command"
-                    aria-label="新建快捷命令"
-                    title="新建快捷命令"
+                    aria-label={t('新建快捷命令')}
+                    title={t('新建快捷命令')}
                     disabled={settings.quickCommands.length >= 30}
                     onClick={() => setQuickCommandDialog({})}
                   >
                     <Plus size={14} />
-                    新建
+                    {t('新建')}{' '}
                   </button>
                   <select
                     className="quick-group-select"
-                    aria-label="快捷命令分组"
+                    aria-label={t('快捷命令分组')}
                     value={activeQuickGroup}
                     onChange={(event) => {
                       if (event.target.value === newQuickGroupValue) {
@@ -2341,7 +2399,7 @@ export default function App() {
                       value={newQuickGroupValue}
                       disabled={settings.quickCommandGroups.length >= 20}
                     >
-                      ＋ 新建分组…
+                      {t('＋ 新建分组…')}{' '}
                     </option>
                   </select>
                   <div
@@ -2376,7 +2434,7 @@ export default function App() {
                           key={command.id}
                           data-quick-command-id={command.id}
                           draggable
-                          title="拖动调整快捷命令位置"
+                          title={t('拖动调整快捷命令位置')}
                           onDragStart={(event) => {
                             setDraggedQuickCommand(command.id);
                             event.dataTransfer.effectAllowed = 'move';
@@ -2403,14 +2461,14 @@ export default function App() {
                 <div className="command-input-row">
                   <TerminalIcon size={15} />
                   <textarea
-                    aria-label="输入命令"
+                    aria-label={t('输入命令')}
                     style={{ fontFamily: settings.fontFamily }}
                     placeholder={
                       active?.state === 'connected'
-                        ? '输入命令；Enter 发送，Shift+Enter 换行…'
-                        : '会话未连接'
+                        ? t('输入命令；Enter 发送，Shift+Enter 换行…')
+                        : t('会话未连接')
                     }
-                    title="Tab 可补全本会话历史命令和快捷命令"
+                    title={t('Tab 可补全本会话历史命令和快捷命令')}
                     value={active ? commandDrafts[active.id] || '' : ''}
                     disabled={active?.state !== 'connected' || Boolean(active.agentControl)}
                     maxLength={4096}
@@ -2526,9 +2584,9 @@ export default function App() {
                     <div
                       className="command-completion-list"
                       role="listbox"
-                      aria-label="历史命令补全"
+                      aria-label={t('历史命令补全')}
                     >
-                      <small>Tab 补全 · 当前会话历史与快捷命令</small>
+                      <small>{t('Tab 补全 · 当前会话历史与快捷命令')}</small>
                       {commandCompletions.items.map((item, index) => (
                         <button
                           key={`${item}-${index}`}
@@ -2563,22 +2621,24 @@ export default function App() {
           </span>
           <span className="status-separator" />
           <i className={'status-dot ' + (connected ? 'connected' : 'idle')} />
-          <span>{connected ? `${connected} 个活动连接` : '就绪'}</span>
+          <span>{connected ? t('{0} 个活动连接', connected) : t('就绪')}</span>
           <span className="status-separator" />
-          <span>{tabs.length} 个会话</span>
+          <span>
+            {tabs.length} {t('个会话')}
+          </span>
           {tabs
             .filter((tab) => tab.agentControl)
             .map((tab) => (
               <span className="automation-running-chip" key={'agent-' + tab.id}>
                 <button className="automation-status-link" onClick={() => setAgentOpen(true)}>
-                  {displayTabName(tab)} · 智能体控制中
+                  {displayTabName(tab)} {t('· 智能体控制中')}{' '}
                 </button>
                 <button
                   className="button secondary compact"
                   onClick={() => run(api.agentTakeover(tab.id))}
-                  aria-label={`接管 ${displayTabName(tab)}`}
+                  aria-label={t('接管 {0}', displayTabName(tab))}
                 >
-                  接管
+                  {t('接管')}{' '}
                 </button>
               </span>
             ))}
@@ -2590,15 +2650,19 @@ export default function App() {
                   setAutomationFocusRunId(automationRun.runId);
                   setAutomationOpen(true);
                 }}
-                title={`${automationRun.sessionName} 上的脚本 ${automationRun.scriptName} 正在运行；点击查看`}
+                title={t(
+                  '{0} 上的脚本 {1} 正在运行；点击查看',
+                  automationRun.sessionName,
+                  automationRun.scriptName,
+                )}
               >
-                {automationRun.sessionName} · {automationRun.scriptName} 运行中
+                {automationRun.sessionName} · {automationRun.scriptName} {t('运行中')}{' '}
               </button>
               <button
                 className="automation-status-stop"
-                aria-label={`停止 ${automationRun.sessionName} 的自动化脚本`}
+                aria-label={t('停止 {0} 的自动化脚本', automationRun.sessionName)}
                 onClick={() => run(api.automationStopScript(automationRun.runId))}
-                title={`停止 ${automationRun.sessionName} 上的脚本`}
+                title={t('停止 {0} 上的脚本', automationRun.sessionName)}
               >
                 <Square size={12} />
               </button>
@@ -2607,9 +2671,9 @@ export default function App() {
         </div>
         <div>
           {settings.loggingEnabled && (
-            <span title={settings.logDirectory || '尚未选择日志目录'}>
+            <span title={settings.logDirectory || t('尚未选择日志目录')}>
               <i className="record-dot" />
-              {tabs.some((tab) => tab.logging) ? '正在记录日志' : '全局日志已启用'}
+              {tabs.some((tab) => tab.logging) ? t('正在记录日志') : t('全局日志已启用')}
             </span>
           )}
           <span>{active?.profile.encoding === 'gb18030' ? 'GB18030' : 'UTF-8'}</span>
@@ -2646,6 +2710,19 @@ export default function App() {
       {settingsOpen && (
         <SettingsDialog
           settings={settings}
+          onLanguageChange={async (uiLanguage) => {
+            const previous = settingsRef.current;
+            const next = { ...previous, uiLanguage };
+            try {
+              await persistSettings(next);
+            } catch (error) {
+              if (settingsRef.current === next) {
+                settingsRef.current = previous;
+                setSettings(previous);
+              }
+              throw error;
+            }
+          }}
           wallpaperData={wallpaperData}
           onApplyTheme={async (patch) => {
             const previous = settingsRef.current;
@@ -2681,11 +2758,15 @@ export default function App() {
       {deleteTarget && (
         <div className="modal-backdrop">
           <section className="modal small-modal" role="dialog" aria-modal="true">
-            <h2>删除连接配置？</h2>
-            <p>将删除“{deleteTarget.name}”及保存的凭据。已经打开的会话会继续保留。</p>
+            <h2>{t('删除连接配置？')}</h2>
+            <p>
+              {t('将删除“')}
+              {deleteTarget.name}
+              {t('”及保存的凭据。已经打开的会话会继续保留。')}
+            </p>
             <div className="modal-footer">
               <button className="button secondary" onClick={() => setDeleteTarget(undefined)}>
-                取消
+                {t('取消')}{' '}
               </button>
               <button
                 className="button danger"
@@ -2699,7 +2780,7 @@ export default function App() {
                   )
                 }
               >
-                删除
+                {t('删除')}{' '}
               </button>
             </div>
           </section>
@@ -2708,14 +2789,17 @@ export default function App() {
       {closeTarget && (
         <div className="modal-backdrop">
           <section className="modal small-modal" role="dialog" aria-modal="true">
-            <h2>关闭终端标签？</h2>
+            <h2>{t('关闭终端标签？')}</h2>
             <p>
-              将关闭“{displayTabName(closeTarget)}”
-              {['connecting', 'connected'].includes(closeTarget.state) ? '并断开当前连接。' : '。'}
+              {t('将关闭“')}
+              {displayTabName(closeTarget)}”
+              {['connecting', 'connected'].includes(closeTarget.state)
+                ? t('并断开当前连接。')
+                : '。'}
             </p>
             <div className="modal-footer">
               <button className="button secondary" onClick={() => setCloseTarget(undefined)}>
-                取消
+                {t('取消')}{' '}
               </button>
               <button
                 className="button danger"
@@ -2725,7 +2809,7 @@ export default function App() {
                   run(close(target.id));
                 }}
               >
-                关闭标签
+                {t('关闭标签')}{' '}
               </button>
             </div>
           </section>
@@ -2745,13 +2829,15 @@ export default function App() {
               setCredentialValue('');
             }}
           >
-            <h2>重新输入凭据</h2>
-            <p>{credentialTarget.profile.name} · 仅用于当前会话</p>
+            <h2>{t('重新输入凭据')}</h2>
+            <p>
+              {credentialTarget.profile.name} {t('· 仅用于当前会话')}
+            </p>
             <Field
               label={
                 credentialTarget.profile.kind === 'ssh' && credentialTarget.profile.auth === 'key'
-                  ? '私钥口令'
-                  : '密码'
+                  ? t('私钥口令')
+                  : t('密码')
               }
             >
               <input
@@ -2771,10 +2857,10 @@ export default function App() {
                   setCredentialValue('');
                 }}
               >
-                取消
+                {t('取消')}{' '}
               </button>
               <button className="button primary" type="submit">
-                连接
+                {t('连接')}{' '}
               </button>
             </div>
           </form>
@@ -2811,7 +2897,7 @@ export default function App() {
         <QuickGroupDialog
           onClose={() => setQuickGroupOpen(false)}
           onSave={async (group) => {
-            if (settings.quickCommandGroups.includes(group)) throw new Error('该分组已存在');
+            if (settings.quickCommandGroups.includes(group)) throw new Error(t('该分组已存在'));
             await saveSettingsPatch({
               quickCommandGroups: [...settings.quickCommandGroups, group],
             });
@@ -2830,21 +2916,23 @@ export default function App() {
           <section className="modal small-modal about-dialog" role="dialog" aria-modal="true">
             <button
               className="icon-button about-close"
-              aria-label="关闭关于"
+              aria-label={t('关闭关于')}
               onClick={() => setAboutOpen(false)}
             >
               <X size={18} />
             </button>
             <TerminalIcon size={36} />
             <h2>ShellXu</h2>
-            <p style={{ color: 'var(--ui-muted)' }}>SSH 与串口终端工作台</p>
+            <p style={{ color: 'var(--ui-muted)' }}>{t('SSH 与串口终端工作台')}</p>
             <strong>by xuchaoqing</strong>
-            <small>版本 {version}</small>
+            <small>
+              {t('版本')} {version}
+            </small>
           </section>
         </div>
       )}
       {agentOpen && (
-        <Suspense fallback={<div className="modal-loading">正在打开智能体控制…</div>}>
+        <Suspense fallback={<div className="modal-loading">{t('正在打开智能体控制…')}</div>}>
           <AgentDialog
             configFormat={settings.agentConfigFormat}
             onConfigFormatChange={(agentConfigFormat) => saveSettingsPatch({ agentConfigFormat })}
@@ -2854,7 +2942,7 @@ export default function App() {
         </Suspense>
       )}
       {automationOpen && (
-        <Suspense fallback={<div className="modal-loading">正在打开自动化脚本…</div>}>
+        <Suspense fallback={<div className="modal-loading">{t('正在打开自动化脚本…')}</div>}>
           <AutomationDialog
             lastScript={settings.automationLastScript}
             onLastScriptChange={(value) => saveSettingsPatch({ automationLastScript: value })}
@@ -2911,7 +2999,7 @@ export default function App() {
         <form
           className="tab-editor-popover"
           role="dialog"
-          aria-label="编辑会话标签"
+          aria-label={t('编辑会话标签')}
           style={{ left: tabEditor.x, top: tabEditor.y }}
           onClick={(event) => event.stopPropagation()}
           onSubmit={(event) => {
@@ -2920,31 +3008,31 @@ export default function App() {
           }}
         >
           <label>
-            <span>标签名称</span>
+            <span>{t('标签名称')}</span>
             <input
               autoFocus
-              aria-label="标签名称"
+              aria-label={t('标签名称')}
               value={tabNameDraft}
               maxLength={100}
               onChange={(event) => setTabNameDraft(event.target.value)}
             />
           </label>
-          <p className="tab-editor-hint">仅修改当前打开的会话，不会更改左侧保存的连接。</p>
+          <p className="tab-editor-hint">{t('仅修改当前打开的会话，不会更改左侧保存的连接。')}</p>
           <fieldset>
-            <legend>标签颜色</legend>
+            <legend>{t('标签颜色')}</legend>
             <button
               type="button"
               className={'tab-color-default' + (tabColorDraft ? '' : ' selected')}
-              aria-label="默认颜色"
+              aria-label={t('默认颜色')}
               onClick={() => setTabColorDraft('')}
             >
-              默认
+              {t('默认')}{' '}
             </button>
             {[
-              ['#68ddbd', '绿色'],
-              ['#73a7ff', '蓝色'],
-              ['#bd93f9', '紫色'],
-              ['#e8c982', '黄色'],
+              ['#68ddbd', t('绿色')],
+              ['#73a7ff', t('蓝色')],
+              ['#bd93f9', t('紫色')],
+              ['#e8c982', t('黄色')],
             ].map(([color, label]) => (
               <button
                 type="button"
@@ -2958,16 +3046,16 @@ export default function App() {
             ))}
             <input
               type="color"
-              aria-label="自定义标签颜色"
+              aria-label={t('自定义标签颜色')}
               value={tabColorDraft || '#68ddbd'}
               onChange={(event) => setTabColorDraft(event.target.value)}
             />
           </fieldset>
           <div className="tab-editor-actions">
             <button type="button" onClick={() => finishTabEdit(false)}>
-              取消
+              {t('取消')}{' '}
             </button>
-            <button type="submit">保存</button>
+            <button type="submit">{t('保存')}</button>
           </div>
         </form>
       )}
@@ -2977,8 +3065,8 @@ export default function App() {
           role="menu"
           aria-label={
             quickCommandMenu.command
-              ? `管理快捷命令 ${quickCommandMenu.command.name}`
-              : '管理快捷命令和分组'
+              ? t('管理快捷命令 {0}', quickCommandMenu.command.name)
+              : t('管理快捷命令和分组')
           }
           style={{ left: quickCommandMenu.x, top: quickCommandMenu.y }}
           onClick={(event) => event.stopPropagation()}
@@ -2991,7 +3079,7 @@ export default function App() {
             }}
           >
             <Plus size={14} />
-            新建快捷按钮
+            {t('新建快捷按钮')}{' '}
           </button>
           <button
             role="menuitem"
@@ -3003,7 +3091,7 @@ export default function App() {
             }}
           >
             <Pencil size={14} />
-            编辑快捷按钮
+            {t('编辑快捷按钮')}{' '}
           </button>
           <button
             role="menuitem"
@@ -3021,7 +3109,7 @@ export default function App() {
             }}
           >
             <Trash2 size={14} />
-            删除快捷按钮
+            {t('删除快捷按钮')}{' '}
           </button>
           <span className="menu-separator" />
           <button
@@ -3033,13 +3121,13 @@ export default function App() {
             }}
           >
             <Plus size={14} />
-            新建组
+            {t('新建组')}{' '}
           </button>
           <button
             role="menuitem"
             className="danger-text"
             disabled={activeQuickGroup === 'default'}
-            title={activeQuickGroup === 'default' ? 'default 组不能删除' : undefined}
+            title={activeQuickGroup === 'default' ? t('default 组不能删除') : undefined}
             onClick={() => {
               if (activeQuickGroup === 'default') return;
               const deletedGroup = activeQuickGroup;
@@ -3053,12 +3141,12 @@ export default function App() {
                   quickCommands: settings.quickCommands.map((command) =>
                     command.group === deletedGroup ? { ...command, group: 'default' } : command,
                   ),
-                }).then(() => notify(`已删除“${deletedGroup}”组，组内按钮已移到 default`)),
+                }).then(() => notify(t('已删除“{0}”组，组内按钮已移到 default', deletedGroup))),
               );
             }}
           >
             <Trash2 size={14} />
-            删除当前组
+            {t('删除当前组')}{' '}
           </button>
         </div>
       )}
@@ -3066,7 +3154,7 @@ export default function App() {
         <div role="status" className="toast">
           <CircleHelp size={17} />
           <span>{toast}</span>
-          <button aria-label="关闭提示" onClick={() => setToast('')}>
+          <button aria-label={t('关闭提示')} onClick={() => setToast('')}>
             <X size={15} />
           </button>
         </div>
@@ -3120,14 +3208,19 @@ function QuickCommandDialog({
         <header className="modal-header">
           <div>
             <div className="eyebrow">QUICK COMMAND</div>
-            <h2 id="quick-command-title">{initial ? '编辑快捷命令' : '新建快捷命令'}</h2>
+            <h2 id="quick-command-title">{initial ? t('编辑快捷命令') : t('新建快捷命令')}</h2>
           </div>
-          <button className="icon-button" type="button" aria-label="关闭快捷命令" onClick={onClose}>
+          <button
+            className="icon-button"
+            type="button"
+            aria-label={t('关闭快捷命令')}
+            onClick={onClose}
+          >
             <X size={19} />
           </button>
         </header>
         <div className="quick-command-body">
-          <Field label="分组">
+          <Field label={t('分组')}>
             <select value={group} onChange={(event) => setGroup(event.target.value)}>
               {groups.map((item) => (
                 <option key={item} value={item}>
@@ -3136,22 +3229,22 @@ function QuickCommandDialog({
               ))}
             </select>
           </Field>
-          <Field label="按钮名称">
+          <Field label={t('按钮名称')}>
             <input
               autoFocus
               required
               maxLength={40}
-              placeholder="例如：查看进程"
+              placeholder={t('例如：查看进程')}
               value={name}
               onChange={(event) => setName(event.target.value)}
             />
           </Field>
-          <Field label="命令内容">
+          <Field label={t('命令内容')}>
             <textarea
               required
               maxLength={4096}
               rows={4}
-              placeholder="例如：ps aux | head"
+              placeholder={t('例如：ps aux | head')}
               value={command}
               onChange={(event) => setCommand(event.target.value)}
             />
@@ -3162,16 +3255,16 @@ function QuickCommandDialog({
               checked={sendEnter}
               onChange={(event) => setSendEnter(event.target.checked)}
             />
-            发送命令后追加回车
+            {t('发送命令后追加回车')}{' '}
           </label>
           {error && <div className="form-error">{error}</div>}
         </div>
         <footer className="modal-footer">
           <button className="button secondary" type="button" onClick={onClose}>
-            取消
+            {t('取消')}{' '}
           </button>
           <button className="button primary" type="submit" disabled={busy}>
-            {busy ? '保存中…' : initial ? '保存修改' : '保存快捷命令'}
+            {busy ? t('保存中…') : initial ? t('保存修改') : t('保存快捷命令')}
           </button>
         </footer>
       </form>
@@ -3205,14 +3298,14 @@ function QuickGroupDialog({
           });
         }}
       >
-        <h2>新建快捷命令组</h2>
+        <h2>{t('新建快捷命令组')}</h2>
         <div className="quick-group-body">
-          <Field label="组名称">
+          <Field label={t('组名称')}>
             <input
               autoFocus
               required
               maxLength={40}
-              placeholder="例如：设备调试"
+              placeholder={t('例如：设备调试')}
               value={group}
               onChange={(event) => setGroup(event.target.value)}
             />
@@ -3221,10 +3314,10 @@ function QuickGroupDialog({
         </div>
         <footer className="modal-footer">
           <button className="button secondary" type="button" onClick={onClose}>
-            取消
+            {t('取消')}{' '}
           </button>
           <button className="button primary" type="submit" disabled={busy}>
-            {busy ? '保存中…' : '新建分组'}
+            {busy ? t('保存中…') : t('新建分组')}
           </button>
         </footer>
       </form>
@@ -3253,9 +3346,9 @@ function FileTransferDialog({
         <header className="modal-header">
           <div>
             <div className="eyebrow">SERIAL FILE TRANSFER</div>
-            <h2 id="transfer-title">发送文件</h2>
+            <h2 id="transfer-title">{t('发送文件')}</h2>
           </div>
-          <button className="icon-button" aria-label="关闭发送文件" onClick={onClose}>
+          <button className="icon-button" aria-label={t('关闭发送文件')} onClick={onClose}>
             <X size={19} />
           </button>
         </header>
@@ -3267,7 +3360,7 @@ function FileTransferDialog({
               <small>{formatBytes(value.size)}</small>
             </div>
           </div>
-          <p>请先让设备进入对应协议的接收模式，再开始发送。传输期间将暂停普通终端输入。</p>
+          <p>{t('请先让设备进入对应协议的接收模式，再开始发送。传输期间将暂停普通终端输入。')}</p>
           <div className="transfer-protocols">
             {(['xmodem', 'ymodem', 'zmodem'] as const).map((id) => (
               <button
@@ -3279,10 +3372,10 @@ function FileTransferDialog({
                 <strong>{id.toUpperCase()}</strong>
                 <small>
                   {id === 'xmodem'
-                    ? '兼容性好，单文件'
+                    ? t('兼容性好，单文件')
                     : id === 'ymodem'
-                      ? '携带文件名，1024 字节数据块'
-                      : '流式传输，需设备支持'}
+                      ? t('携带文件名，1024 字节数据块')
+                      : t('流式传输，需设备支持')}
                 </small>
                 {protocol === id && <Check size={15} />}
               </button>
@@ -3291,10 +3384,10 @@ function FileTransferDialog({
         </div>
         <footer className="modal-footer">
           <button className="button secondary" onClick={onClose}>
-            取消
+            {t('取消')}{' '}
           </button>
           <button className="button primary" onClick={() => onSend(protocol)}>
-            开始发送
+            {t('开始发送')}{' '}
           </button>
         </footer>
       </section>
@@ -3344,12 +3437,12 @@ function TransferStatusRow({
     .join(':');
   const stateText =
     transfer.status === 'completed'
-      ? '已完成'
+      ? t('已完成')
       : transfer.status === 'failed'
-        ? '失败'
+        ? t('失败')
         : transfer.status === 'waiting'
-          ? '等待接收'
-          : '传输中';
+          ? t('等待接收')
+          : t('传输中');
   return (
     <div
       className={`transfer-progress${transfer.status ? ` ${transfer.status}` : ''}`}
@@ -3359,7 +3452,7 @@ function TransferStatusRow({
       <FileText size={18} />
       <strong>{label}</strong>
       <span className="transfer-file-name" title={transfer.fileName}>
-        {transfer.direction === 'upload' ? '上传' : '下载'} · {transfer.fileName}
+        {transfer.direction === 'upload' ? t('上传') : t('下载')} · {transfer.fileName}
       </span>
       <span className="transfer-stat transfer-percent">{percent}%</span>
       <span className="transfer-stat">
@@ -3370,8 +3463,8 @@ function TransferStatusRow({
       <span className="transfer-stat transfer-errors">{transfer.errors ?? 0} Errors</span>
       <span className="transfer-state">{stateText}</span>
       {active && (
-        <button onClick={onCancel} title="取消传输 (Ctrl+C)">
-          取消 (Ctrl+C)
+        <button onClick={onCancel} title={t('取消传输 (Ctrl+C)')}>
+          {t('取消 (Ctrl+C)')}{' '}
         </button>
       )}
     </div>
@@ -3438,7 +3531,7 @@ function HistoryDialog({
         className="modal history-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="命令历史"
+        aria-label={t('命令历史')}
         onKeyDown={(event) => {
           if (event.key === 'Escape') onClose();
           else if (event.key === 'ArrowDown') {
@@ -3456,9 +3549,9 @@ function HistoryDialog({
         <header className="modal-header">
           <div>
             <div className="eyebrow">COMMAND HISTORY</div>
-            <h2>命令历史</h2>
+            <h2>{t('命令历史')}</h2>
           </div>
-          <button className="icon-button" aria-label="关闭历史" onClick={onClose}>
+          <button className="icon-button" aria-label={t('关闭历史')} onClick={onClose}>
             <X size={19} />
           </button>
         </header>
@@ -3466,19 +3559,19 @@ function HistoryDialog({
           <Search size={17} />
           <input
             autoFocus
-            aria-label="搜索命令历史"
-            placeholder="模糊搜索命令或目录…"
+            aria-label={t('搜索命令历史')}
+            placeholder={t('模糊搜索命令或目录…')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
         <div className="history-filters">
           <select
-            aria-label="按 Shell 筛选"
+            aria-label={t('按 Shell 筛选')}
             value={shell}
             onChange={(e) => setShell(e.target.value)}
           >
-            <option value="all">全部 Shell</option>
+            <option value="all">{t('全部 Shell')}</option>
             <option value="pwsh">PowerShell 7</option>
             <option value="powershell">Windows PowerShell</option>
             <option value="cmd">CMD</option>
@@ -3486,29 +3579,33 @@ function HistoryDialog({
             <option value="gitBash">Git Bash</option>
           </select>
           <input
-            aria-label="按目录筛选"
-            placeholder="筛选目录"
+            aria-label={t('按目录筛选')}
+            placeholder={t('筛选目录')}
             value={cwd}
             onChange={(e) => setCwd(e.target.value)}
           />
-          <select aria-label="按日期筛选" value={date} onChange={(e) => setDate(e.target.value)}>
-            <option value="all">全部日期</option>
-            <option value="today">最近 24 小时</option>
-            <option value="week">最近 7 天</option>
+          <select
+            aria-label={t('按日期筛选')}
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          >
+            <option value="all">{t('全部日期')}</option>
+            <option value="today">{t('最近 24 小时')}</option>
+            <option value="week">{t('最近 7 天')}</option>
           </select>
           <select
-            aria-label="按退出状态筛选"
+            aria-label={t('按退出状态筛选')}
             value={status}
             onChange={(e) => setStatus(e.target.value)}
           >
-            <option value="all">全部状态</option>
-            <option value="success">成功</option>
-            <option value="failed">失败</option>
-            <option value="unknown">未知</option>
+            <option value="all">{t('全部状态')}</option>
+            <option value="success">{t('成功')}</option>
+            <option value="failed">{t('失败')}</option>
+            <option value="unknown">{t('未知')}</option>
           </select>
         </div>
         <div className="history-list">
-          {!filtered.length && <div className="history-empty">没有匹配的历史命令</div>}
+          {!filtered.length && <div className="history-empty">{t('没有匹配的历史命令')}</div>}
           {filtered.map((entry, index) => (
             <div
               className={'history-entry' + (index === selected ? ' selected' : '')}
@@ -3518,7 +3615,7 @@ function HistoryDialog({
             >
               <button
                 className={'history-star' + (entry.favorite ? ' favorite' : '')}
-                aria-label={entry.favorite ? '取消收藏' : '收藏'}
+                aria-label={entry.favorite ? t('取消收藏') : t('收藏')}
                 onClick={() => void onFavorite(entry)}
               >
                 <Star size={16} fill={entry.favorite ? 'currentColor' : 'none'} />
@@ -3526,15 +3623,17 @@ function HistoryDialog({
               <div className="history-entry-main">
                 <code>{entry.command}</code>
                 <small title={entry.cwd}>
-                  {entry.shell} · {entry.cwd || '默认目录'} ·{' '}
+                  {entry.shell} · {entry.cwd || t('默认目录')} ·{' '}
                   {new Date(entry.timestamp).toLocaleString('zh-CN')}
-                  {entry.exitCode === undefined ? ' · 状态未知' : ` · 退出码 ${entry.exitCode}`}
-                  {entry.accuracy === 'bestEffort' ? ' · 可能不完整' : ''}
+                  {entry.exitCode === undefined
+                    ? t(' · 状态未知')
+                    : t(' · 退出码 {0}', entry.exitCode)}
+                  {entry.accuracy === 'bestEffort' ? t(' · 可能不完整') : ''}
                 </small>
               </div>
               <button
                 className="history-delete"
-                aria-label="删除历史"
+                aria-label={t('删除历史')}
                 onClick={() => void onDelete(entry)}
               >
                 <Trash2 size={15} />
@@ -3543,13 +3642,13 @@ function HistoryDialog({
           ))}
         </div>
         <footer className="history-footer">
-          <span>Enter 填入 · Ctrl+Enter 直接执行 · ↑↓ 选择</span>
+          <span>{t('Enter 填入 · Ctrl+Enter 直接执行 · ↑↓ 选择')}</span>
           <button
             className="button danger"
             disabled={!entries.length}
             onClick={() => void onClear()}
           >
-            清空历史
+            {t('清空历史')}{' '}
           </button>
         </footer>
       </section>
@@ -3593,11 +3692,11 @@ function LogSettingsDialog({
         className="modal log-settings-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="日志设置"
+        aria-label={t('日志设置')}
         onSubmit={(event) => {
           event.preventDefault();
           if (enabled && !directory) {
-            setError('请先选择日志保存目录。');
+            setError(t('请先选择日志保存目录。'));
             return;
           }
           setBusy(true);
@@ -3617,9 +3716,14 @@ function LogSettingsDialog({
         <header className="modal-header">
           <div>
             <div className="eyebrow">LOGGING</div>
-            <h2>日志设置</h2>
+            <h2>{t('日志设置')}</h2>
           </div>
-          <button className="icon-button" type="button" aria-label="关闭日志设置" onClick={onClose}>
+          <button
+            className="icon-button"
+            type="button"
+            aria-label={t('关闭日志设置')}
+            onClick={onClose}
+          >
             <X size={19} />
           </button>
         </header>
@@ -3631,7 +3735,7 @@ function LogSettingsDialog({
                 checked={enabled}
                 onChange={(event) => setEnabled(event.target.checked)}
               />
-              保存日志
+              {t('保存日志')}{' '}
             </label>
             <label className="checkbox log-record-toggle">
               <input
@@ -3639,7 +3743,7 @@ function LogSettingsDialog({
                 checked={printEmptyLines}
                 onChange={(event) => setPrintEmptyLines(event.target.checked)}
               />
-              在日志中保留空行
+              {t('在日志中保留空行')}{' '}
             </label>
             <label className="checkbox log-record-toggle">
               <input
@@ -3647,16 +3751,16 @@ function LogSettingsDialog({
                 checked={dailyRotation}
                 onChange={(event) => setDailyRotation(event.target.checked)}
               />
-              每日零点新建日志
+              {t('每日零点新建日志')}{' '}
             </label>
           </div>
-          <Field label="日志保存位置">
+          <Field label={t('日志保存位置')}>
             <div className="log-directory-control">
               <input
-                aria-label="日志保存位置"
+                aria-label={t('日志保存位置')}
                 readOnly
                 value={directory}
-                placeholder="请选择日志保存目录"
+                placeholder={t('请选择日志保存目录')}
                 title={directory}
               />
               <button
@@ -3669,7 +3773,7 @@ function LogSettingsDialog({
                     .catch((reason) => setError(errorText(reason)));
                 }}
               >
-                选择目录…
+                {t('选择目录…')}{' '}
               </button>
             </div>
           </Field>
@@ -3677,10 +3781,10 @@ function LogSettingsDialog({
         </div>
         <footer className="modal-footer">
           <button className="button secondary" type="button" onClick={onClose} disabled={busy}>
-            取消
+            {t('取消')}{' '}
           </button>
           <button className="button primary" type="submit" disabled={busy}>
-            {busy ? '保存中…' : '保存设置'}
+            {busy ? t('保存中…') : t('保存设置')}
           </button>
         </footer>
       </form>
@@ -3690,12 +3794,14 @@ function LogSettingsDialog({
 
 function SettingsDialog({
   settings,
+  onLanguageChange,
   wallpaperData,
   onApplyTheme,
   onClose,
   onSave,
 }: {
   settings: Settings;
+  onLanguageChange(language: Settings['uiLanguage']): Promise<void>;
   wallpaperData: string;
   onClose(): void;
   onSave(settings: Settings, wallpaperData: string): Promise<void>;
@@ -3719,7 +3825,7 @@ function SettingsDialog({
   }, []);
   if (colorsOpen)
     return (
-      <Suspense fallback={<div className="modal-loading">正在打开颜色设置…</div>}>
+      <Suspense fallback={<div className="modal-loading">{t('正在打开颜色设置…')}</div>}>
         <ThemeColorsDialog
           settings={value}
           onClose={() => setColorsOpen(false)}
@@ -3754,22 +3860,50 @@ function SettingsDialog({
         <header className="modal-header">
           <div>
             <div className="eyebrow">PREFERENCES</div>
-            <h2>偏好设置</h2>
+            <h2>{t('偏好设置')}</h2>
           </div>
-          <button className="icon-button" type="button" aria-label="关闭设置" onClick={onClose}>
+          <button
+            className="icon-button"
+            type="button"
+            aria-label={t('关闭设置')}
+            onClick={onClose}
+          >
             <X size={19} />
           </button>
         </header>
         <div className="settings-body">
+          <Field label={t('界面语言')}>
+            <select
+              aria-label={t('界面语言')}
+              value={value.uiLanguage}
+              onChange={(event) => {
+                const uiLanguage = event.target.value as Settings['uiLanguage'];
+                const previous = value.uiLanguage;
+                setValue((current) => ({ ...current, uiLanguage }));
+                void onLanguageChange(uiLanguage).catch((reason) => {
+                  setValue((current) =>
+                    current.uiLanguage === uiLanguage
+                      ? { ...current, uiLanguage: previous }
+                      : current,
+                  );
+                  setError(errorText(reason));
+                });
+              }}
+            >
+              <option value="system">{t('跟随系统')}</option>
+              <option value="zh-CN">简体中文</option>
+              <option value="en">English</option>
+            </select>
+          </Field>
           <div className="settings-font-row">
-            <Field label="终端字体">
+            <Field label={t('终端字体')}>
               <select
                 value={value.fontFamily}
                 required
                 onChange={(e) => setValue({ ...value, fontFamily: e.target.value })}
               >
                 <option value="Cascadia Mono, Consolas, monospace">
-                  Cascadia Mono（回退 Consolas）
+                  {t('Cascadia Mono（回退 Consolas）')}{' '}
                 </option>
                 <option value="Consolas, monospace">Consolas</option>
                 <option value="Courier, monospace">Courier</option>
@@ -3781,7 +3915,7 @@ function SettingsDialog({
                 <option value="Lucida Console, Consolas, monospace">Lucida Console</option>
               </select>
             </Field>
-            <Field label="字号">
+            <Field label={t('字号')}>
               <input
                 type="number"
                 min={10}
@@ -3792,7 +3926,7 @@ function SettingsDialog({
             </Field>
           </div>
           <div className="settings-buffer-card">
-            <Field label="终端缓冲行数">
+            <Field label={t('终端缓冲行数')}>
               <input
                 type="number"
                 min={0}
@@ -3801,13 +3935,13 @@ function SettingsDialog({
                 onChange={(e) => setValue({ ...value, scrollbackLines: Number(e.target.value) })}
               />
               <small className="field-hint">
-                默认 5,000 行，最大 100,000 行；数值越大占用内存越多。
+                {t('默认 5,000 行，最大 100,000 行；数值越大占用内存越多。')}{' '}
               </small>
             </Field>
           </div>
           <div className="settings-theme-group">
             <div className="settings-theme-selector">
-              <Field label="终端主题">
+              <Field label={t('终端主题')}>
                 <select
                   value={value.terminalTheme}
                   onChange={(e) => setValue({ ...value, terminalTheme: e.target.value as ThemeId })}
@@ -3815,7 +3949,7 @@ function SettingsDialog({
                   {themeOptions(value).map(({ id, name, custom, modified }) => (
                     <option key={id} value={id}>
                       {name}
-                      {custom ? '（自定义）' : modified ? '（已自定义）' : ''}
+                      {custom ? t('（自定义）') : modified ? t('（已自定义）') : ''}
                     </option>
                   ))}
                 </select>
@@ -3825,7 +3959,7 @@ function SettingsDialog({
                 type="button"
                 onClick={() => setColorsOpen(true)}
               >
-                自定义颜色…
+                {t('自定义颜色…')}{' '}
               </button>
             </div>
             <div
@@ -3839,7 +3973,7 @@ function SettingsDialog({
             >
               <span style={{ color: preview.green }}>shellxu</span> ~ ${' '}
               <span style={{ color: preview.blue }}>echo</span>{' '}
-              <span style={{ color: preview.yellow }}>你好，世界</span>
+              <span style={{ color: preview.yellow }}>{t('你好，世界')}</span>
               <br />
               <small style={{ color: preview.foreground }}>0123456789 ABCDEFG abcdefg</small>
             </div>
@@ -3848,13 +3982,13 @@ function SettingsDialog({
             <button
               type="button"
               className="settings-disclosure"
-              aria-label={zmodemExpanded ? '收起 ZMODEM 默认目录' : '展开 ZMODEM 默认目录'}
+              aria-label={zmodemExpanded ? t('收起 ZMODEM 默认目录') : t('展开 ZMODEM 默认目录')}
               aria-expanded={zmodemExpanded}
               onClick={() => setZmodemExpanded((expanded) => !expanded)}
             >
               <span>
-                <strong>ZMODEM 默认目录</strong>
-                <small className="zmodem-note">SSH 终端运行 rz / sz 时使用</small>
+                <strong>{t('ZMODEM 默认目录')}</strong>
+                <small className="zmodem-note">{t('SSH 终端运行 rz / sz 时使用')}</small>
               </span>
               <ChevronDown size={16} className={zmodemExpanded ? 'expanded' : ''} />
             </button>
@@ -3862,8 +3996,8 @@ function SettingsDialog({
               (['zmodemUploadDirectory', 'zmodemDownloadDirectory'] as const).map((key) => (
                 <div className="wallpaper-heading" key={key}>
                   <div className="wallpaper-path" title={value[key] || downloadsPath}>
-                    <span>{key === 'zmodemUploadDirectory' ? '上传目录' : '下载目录'}</span>
-                    {value[key] || downloadsPath || '正在获取下载目录…'}
+                    <span>{key === 'zmodemUploadDirectory' ? t('上传目录') : t('下载目录')}</span>
+                    {value[key] || downloadsPath || t('正在获取下载目录…')}
                   </div>
                   <div className="wallpaper-actions">
                     <button
@@ -3878,7 +4012,7 @@ function SettingsDialog({
                           .catch((e) => setError(errorText(e)));
                       }}
                     >
-                      {key === 'zmodemUploadDirectory' ? '选择上传目录' : '选择下载目录'}
+                      {key === 'zmodemUploadDirectory' ? t('选择上传目录') : t('选择下载目录')}
                     </button>
                     {value[key] && (
                       <button
@@ -3886,7 +4020,7 @@ function SettingsDialog({
                         className="button secondary"
                         onClick={() => setValue({ ...value, [key]: '' })}
                       >
-                        默认
+                        {t('默认')}{' '}
                       </button>
                     )}
                   </div>
@@ -3897,13 +4031,13 @@ function SettingsDialog({
             <button
               type="button"
               className="settings-disclosure"
-              aria-label={wallpaperExpanded ? '收起全局壁纸设置' : '展开全局壁纸设置'}
+              aria-label={wallpaperExpanded ? t('收起全局壁纸设置') : t('展开全局壁纸设置')}
               aria-expanded={wallpaperExpanded}
               onClick={() => setWallpaperExpanded((expanded) => !expanded)}
             >
               <span>
-                <strong>全局壁纸</strong>
-                <small>应用到菜单、会话区和终端背景，最大 20 MB。</small>
+                <strong>{t('全局壁纸')}</strong>
+                <small>{t('应用到菜单、会话区和终端背景，最大 20 MB。')}</small>
               </span>
               <ChevronDown size={16} className={wallpaperExpanded ? 'expanded' : ''} />
             </button>
@@ -3911,7 +4045,7 @@ function SettingsDialog({
               <>
                 <div className="wallpaper-heading">
                   <span className="wallpaper-path" title={value.wallpaperPath}>
-                    {value.wallpaperPath || '未设置壁纸'}
+                    {value.wallpaperPath || t('未设置壁纸')}
                   </span>
                   <div className="wallpaper-actions">
                     <button
@@ -3928,7 +4062,7 @@ function SettingsDialog({
                           .catch((e) => setError(errorText(e)));
                       }}
                     >
-                      选择壁纸
+                      {t('选择壁纸')}{' '}
                     </button>
                     {value.wallpaperPath && (
                       <button
@@ -3939,7 +4073,7 @@ function SettingsDialog({
                           setWallpaperPreview('');
                         }}
                       >
-                        清除
+                        {t('清除')}{' '}
                       </button>
                     )}
                   </div>
@@ -3953,10 +4087,10 @@ function SettingsDialog({
                   />
                 )}
                 <label className="wallpaper-opacity">
-                  <span>壁纸透明度</span>
+                  <span>{t('壁纸透明度')}</span>
                   <input
                     type="range"
-                    aria-label="壁纸透明度"
+                    aria-label={t('壁纸透明度')}
                     min={0}
                     max={100}
                     value={value.wallpaperOpacity}
@@ -3974,13 +4108,13 @@ function SettingsDialog({
               <button
                 type="button"
                 className="settings-disclosure"
-                aria-label={keywordExpanded ? '收起关键词高亮设置' : '展开关键词高亮设置'}
+                aria-label={keywordExpanded ? t('收起关键词高亮设置') : t('展开关键词高亮设置')}
                 aria-expanded={keywordExpanded}
                 onClick={() => setKeywordExpanded((expanded) => !expanded)}
               >
                 <span>
-                  <strong>关键词高亮</strong>
-                  <small>支持普通文本和 JavaScript 正则表达式，最多 30 条。</small>
+                  <strong>{t('关键词高亮')}</strong>
+                  <small>{t('支持普通文本和 JavaScript 正则表达式，最多 30 条。')}</small>
                 </span>
                 <ChevronDown size={16} className={keywordExpanded ? 'expanded' : ''} />
               </button>
@@ -3995,7 +4129,7 @@ function SettingsDialog({
                         ...value.keywordRules,
                         {
                           id: crypto.randomUUID(),
-                          pattern: '关键词',
+                          pattern: t('关键词'),
                           color: '#73a7ff',
                           regex: false,
                           caseSensitive: false,
@@ -4006,7 +4140,7 @@ function SettingsDialog({
                   }
                 >
                   <Plus size={14} />
-                  添加规则
+                  {t('添加规则')}{' '}
                 </button>
               )}
             </div>
@@ -4027,12 +4161,12 @@ function SettingsDialog({
                     >
                       <input
                         type="checkbox"
-                        aria-label={`启用关键词规则 ${index + 1}`}
+                        aria-label={t('启用关键词规则 {0}', index + 1)}
                         checked={rule.enabled}
                         onChange={(e) => update({ enabled: e.target.checked })}
                       />
                       <input
-                        aria-label={`关键词规则 ${index + 1}`}
+                        aria-label={t('关键词规则 {0}', index + 1)}
                         value={rule.pattern}
                         maxLength={200}
                         onChange={(e) => update({ pattern: e.target.value })}
@@ -4040,19 +4174,19 @@ function SettingsDialog({
                       <input
                         className="keyword-color"
                         type="color"
-                        aria-label={`关键词颜色 ${index + 1}`}
+                        aria-label={t('关键词颜色 {0}', index + 1)}
                         value={rule.color}
                         onChange={(e) => update({ color: e.target.value })}
                       />
-                      <label title="将内容作为正则表达式匹配">
+                      <label title={t('将内容作为正则表达式匹配')}>
                         <input
                           type="checkbox"
                           checked={rule.regex}
                           onChange={(e) => update({ regex: e.target.checked })}
                         />
-                        正则
+                        {t('正则')}{' '}
                       </label>
-                      <label title="区分字母大小写">
+                      <label title={t('区分字母大小写')}>
                         <input
                           type="checkbox"
                           checked={rule.caseSensitive}
@@ -4062,7 +4196,7 @@ function SettingsDialog({
                       </label>
                       <button
                         type="button"
-                        aria-label={`删除关键词规则 ${index + 1}`}
+                        aria-label={t('删除关键词规则 {0}', index + 1)}
                         onClick={() =>
                           setValue({
                             ...value,
@@ -4084,11 +4218,11 @@ function SettingsDialog({
         </div>
         <footer className="modal-footer">
           <button className="button secondary" type="button" onClick={onClose}>
-            取消
+            {t('取消')}{' '}
           </button>
           <button className="button primary" type="submit" disabled={busy}>
             <Check size={15} />
-            保存设置
+            {t('保存设置')}{' '}
           </button>
         </footer>
       </form>

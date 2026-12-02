@@ -1,3 +1,4 @@
+import { t } from '../../shared/uiLanguage';
 import { SerialPort } from 'serialport';
 import type { Profile } from '../../shared/model';
 import type { Transport, TransportAdapter, TransportContext } from './types';
@@ -8,8 +9,8 @@ export class SerialAdapter implements TransportAdapter {
   readonly kind = 'serial' as const;
   constructor(private factory: SerialFactory = (options) => new SerialPort(options)) {}
   async open(profile: Profile, ctx: TransportContext): Promise<Transport> {
-    if (profile.kind !== 'serial') throw new Error('串口配置无效');
-    if (ctx.signal.aborted) throw new Error('已取消连接');
+    if (profile.kind !== 'serial') throw new Error(t('串口配置无效'));
+    if (ctx.signal.aborted) throw new Error(t('已取消连接'));
     return new Promise((resolve, reject) => {
       const port = this.factory({
         path: profile.path,
@@ -31,10 +32,10 @@ export class SerialAdapter implements TransportAdapter {
         done = true;
         ctx.signal.removeEventListener('abort', abort);
         if (ready) ctx.onClose(error);
-        else reject(error || new Error('串口已关闭'));
+        else reject(error || new Error(t('串口已关闭')));
         if (port.isOpen) closing = new Promise<void>((resolve) => port.close(() => resolve()));
       };
-      const abort = () => finish(new Error('已取消连接'));
+      const abort = () => finish(new Error(t('已取消连接')));
       ctx.signal.addEventListener('abort', abort, { once: true });
       port.on('error', (error) => finish(error));
       port.on('close', (error?: Error) => finish(error));
@@ -49,7 +50,7 @@ export class SerialAdapter implements TransportAdapter {
         resolve({
           write: (data) =>
             new Promise<void>((res, rej) => {
-              if (done) return rej(new Error('串口已断开'));
+              if (done) return rej(new Error(t('串口已断开')));
               // write's callback only means the bytes entered the driver's queue.
               // Wait for drain before the next command/keystroke in the session
               // write queue; otherwise log-heavy devices can see many tiny

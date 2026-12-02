@@ -1,3 +1,4 @@
+import { resolveUiLocale, setUiLocale, t } from '../shared/uiLanguage';
 import {
   app,
   BrowserWindow,
@@ -65,10 +66,10 @@ const devUrl = !app.isPackaged ? process.env.SHELLXU_DEV_URL : undefined;
 const indexUrl = pathToFileURL(path.join(__dirname, '../dist/index.html')).href;
 function trustedSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
   if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
-    throw new Error('无效的请求来源');
+    throw new Error(t('无效的请求来源'));
   const url = event.senderFrame?.url;
   if (devUrl ? new URL(url || '').origin !== new URL(devUrl).origin : url !== indexUrl)
-    throw new Error('无效的页面来源');
+    throw new Error(t('无效的页面来源'));
 }
 function handle(channel: string, handler: (...args: any[]) => unknown) {
   ipcMain.handle(channel, async (event, ...args) => {
@@ -78,9 +79,9 @@ function handle(channel: string, handler: (...args: any[]) => unknown) {
     } catch (e) {
       if (e instanceof z.ZodError)
         throw new Error(
-          '参数无效：' + e.issues.map((i) => i.path.join('.') + ' ' + i.message).join('；'),
+          t('参数无效：') + e.issues.map((i) => i.path.join('.') + ' ' + t(i.message)).join(' · '),
         );
-      throw new Error(e instanceof Error ? e.message : '操作失败');
+      throw new Error(e instanceof Error ? e.message : t('操作失败'));
     }
   });
 }
@@ -94,14 +95,17 @@ const wallpaperMimeTypes: Record<string, string> = {
 async function readWallpaperData(file: string) {
   if (!file) return undefined;
   const mime = wallpaperMimeTypes[path.extname(file).toLowerCase()];
-  if (!mime) throw new Error('壁纸仅支持 PNG、JPG、WEBP 或 GIF 图片');
+  if (!mime) throw new Error(t('壁纸仅支持 PNG、JPG、WEBP 或 GIF 图片'));
   const image = await readFile(file);
-  if (image.byteLength > 20 * 1024 * 1024) throw new Error('壁纸文件不能超过 20 MB');
+  if (image.byteLength > 20 * 1024 * 1024) throw new Error(t('壁纸文件不能超过 20 MB'));
   return `data:${mime};base64,${image.toString('base64')}`;
 }
 async function main() {
   await app.whenReady();
+  const systemLanguage = app.getPreferredSystemLanguages()[0] || app.getLocale();
+  setUiLocale(resolveUiLocale('system', systemLanguage));
   const config = await store.load();
+  setUiLocale(resolveUiLocale(config.settings.uiLanguage, systemLanguage));
   const history = new CommandHistoryStore(
     new WindowsHistoryProtector(dataDirectory, temporaryDirectory),
     config.settings.localHistoryLimit,
@@ -192,7 +196,7 @@ async function main() {
           },
           async (directory) => {
             const result = await dialog.showOpenDialog(window, {
-              title: '选择要通过 ZMODEM 上传的文件',
+              title: t('选择要通过 ZMODEM 上传的文件'),
               defaultPath: directory,
               properties: ['openFile', 'multiSelections'],
             });
@@ -216,10 +220,13 @@ async function main() {
       if (signal.aborted) return false;
       const result = await dialog.showMessageBox(window, {
         type: 'question',
-        title: '首次连接 · 验证主机',
-        message: `是否信任 ${host}:${port}？`,
-        detail: `请通过可信渠道核实以下主机指纹：\n\n${fingerprint}\n\n信任后将保存此指纹，之后发生变化时会阻止连接。`,
-        buttons: ['取消', '信任并连接'],
+        title: t('首次连接 · 验证主机'),
+        message: t('是否信任 {0}:{1}？', host, port),
+        detail: t(
+          '请通过可信渠道核实以下主机指纹：\n\n{0}\n\n信任后将保存此指纹，之后发生变化时会阻止连接。',
+          fingerprint,
+        ),
+        buttons: [t('取消'), t('信任并连接')],
         defaultId: 0,
         cancelId: 0,
         signal,
@@ -266,6 +273,7 @@ async function main() {
         profile.kind === 'local' ? { ...profile, environment: {} } : profile,
       ),
       settings: snapshot.settings,
+      systemLanguage,
       version: app.getVersion(),
       maximized: window.isMaximized(),
     };
@@ -288,6 +296,7 @@ async function main() {
   handle('window:close', () => window.close());
   handle('app:settings', async (value) => {
     const settings = await store.settings(settingsSchema.parse(value));
+    setUiLocale(resolveUiLocale(settings.uiLanguage, systemLanguage));
     await manager.configureLogging(settings);
     return settings;
   });
@@ -306,9 +315,9 @@ async function main() {
       settings: { ...snapshot.settings, automationPythonExecutable: '' },
     });
     const result = await dialog.showSaveDialog(window, {
-      title: '导出 ShellXu 配置',
+      title: t('导出 ShellXu 配置'),
       defaultPath: path.join(app.getPath('documents'), 'ShellXu-configuration.json'),
-      filters: [{ name: 'ShellXu 配置', extensions: ['json'] }],
+      filters: [{ name: t('ShellXu 配置'), extensions: ['json'] }],
       properties: ['showOverwriteConfirmation'],
     });
     if (result.canceled || !result.filePath) return false;
@@ -317,21 +326,21 @@ async function main() {
   });
   handle('config:import', async () => {
     const selection = await dialog.showOpenDialog(window, {
-      title: '导入 ShellXu 配置',
+      title: t('导入 ShellXu 配置'),
       properties: ['openFile'],
-      filters: [{ name: 'ShellXu 配置', extensions: ['json'] }],
+      filters: [{ name: t('ShellXu 配置'), extensions: ['json'] }],
     });
     if (selection.canceled || !selection.filePaths[0]) return undefined;
     const source = await readFile(selection.filePaths[0], 'utf8');
     if (Buffer.byteLength(source, 'utf8') > 5 * 1024 * 1024)
-      throw new Error('配置文件过大，最多支持 5 MB');
+      throw new Error(t('配置文件过大，最多支持 5 MB'));
     const portable = portableConfigSchema.parse(JSON.parse(source));
     const confirmation = await dialog.showMessageBox(window, {
       type: 'warning',
-      title: '导入配置？',
-      message: `将导入 ${portable.profiles.length} 个会话，并替换当前偏好设置和快捷命令。`,
-      detail: '同 ID 的会话配置将被更新，其他已有会话保留。密码和私钥口令不会从文件导入。',
-      buttons: ['取消', '导入'],
+      title: t('导入配置？'),
+      message: t('将导入 {0} 个会话，并替换当前偏好设置和快捷命令。', portable.profiles.length),
+      detail: t('同 ID 的会话配置将被更新，其他已有会话保留。密码和私钥口令不会从文件导入。'),
+      buttons: [t('取消'), t('导入')],
       defaultId: 0,
       cancelId: 0,
     });
@@ -347,6 +356,7 @@ async function main() {
       ...portable.settings,
       automationPythonExecutable: store.snapshot().settings.automationPythonExecutable,
     });
+    setUiLocale(resolveUiLocale(snapshot.settings.uiLanguage, systemLanguage));
     for (const profile of importedProfiles) {
       if (profile.kind === 'local') await localEnvironments.set(profile.id, {});
     }
@@ -465,9 +475,9 @@ async function main() {
       mkdirSync(logs, { recursive: true });
       const filename = sessionLogFilename(manager.view(parsed).profile.name);
       const result = await dialog.showSaveDialog(window, {
-        title: '选择日志文件（新文件）',
+        title: t('选择日志文件（新文件）'),
         defaultPath: path.join(logs, filename),
-        filters: [{ name: '文本日志', extensions: ['log', 'txt'] }],
+        filters: [{ name: t('文本日志'), extensions: ['log', 'txt'] }],
         properties: ['createDirectory', 'showOverwriteConfirmation'],
       });
       return result.canceled ? undefined : result.filePath;
@@ -484,7 +494,7 @@ async function main() {
       (await stat(savedDirectory).catch(() => undefined))?.isDirectory();
     if (!savedAvailable) await mkdir(defaultDirectory, { recursive: true });
     const result = await dialog.showOpenDialog(window, {
-      title: '选择自动化脚本运行输出保存目录',
+      title: t('选择自动化脚本运行输出保存目录'),
       defaultPath: savedAvailable ? savedDirectory : defaultDirectory,
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -496,9 +506,9 @@ async function main() {
   handle('automation:python-status', () => resolvePython());
   handle('automation:pick-python', async () => {
     const result = await dialog.showOpenDialog(window, {
-      title: '选择本机 Python 解释器',
+      title: t('选择本机 Python 解释器'),
       properties: ['openFile'],
-      filters: [{ name: 'Python 解释器', extensions: ['exe'] }],
+      filters: [{ name: t('Python 解释器'), extensions: ['exe'] }],
       defaultPath: store.snapshot().settings.automationPythonExecutable || undefined,
     });
     if (!result.canceled && result.filePaths[0]) return inspectPython(result.filePaths[0]);
@@ -520,10 +530,14 @@ async function main() {
     if (!existing) return true;
     const confirmation = await dialog.showMessageBox(window, {
       type: 'warning',
-      title: '覆盖已有脚本？',
-      message: `“${scriptName}${automationScriptTypes[scriptLanguage].extension}”已存在，是否覆盖？`,
-      detail: '覆盖后无法恢复原脚本。',
-      buttons: ['取消', '覆盖'],
+      title: t('覆盖已有脚本？'),
+      message: t(
+        '“{0}{1}”已存在，是否覆盖？',
+        scriptName,
+        automationScriptTypes[scriptLanguage].extension,
+      ),
+      detail: t('覆盖后无法恢复原脚本。'),
+      buttons: [t('取消'), t('覆盖')],
       defaultId: 0,
       cancelId: 0,
     });
@@ -547,7 +561,7 @@ async function main() {
     const { extension, label } = automationScriptTypes[scriptLanguage];
     const filename = normalizeAutomationScriptName(z.string().max(100).parse(name)) + extension;
     const result = await dialog.showSaveDialog(window, {
-      title: '另存为脚本',
+      title: t('另存为脚本'),
       defaultPath: path.join(store.lastSaveDirectory || app.getPath('documents'), filename),
       filters: [{ name: label, extensions: [extension.slice(1)] }],
       properties: ['showOverwriteConfirmation'],
@@ -557,9 +571,9 @@ async function main() {
   });
   handle('automation:import', async () => {
     const result = await dialog.showOpenDialog(window, {
-      title: '导入自动化脚本',
+      title: t('导入自动化脚本'),
       properties: ['openFile'],
-      filters: [{ name: '自动化脚本', extensions: ['ps1', 'py'] }],
+      filters: [{ name: t('自动化脚本'), extensions: ['ps1', 'py'] }],
     });
     if (result.canceled || !result.filePaths[0]) return undefined;
     return automationRunner!.scriptStore.importFile(result.filePaths[0]);
@@ -570,9 +584,9 @@ async function main() {
     const targetId = idSchema.parse(sessionId);
     const delay = z.number().int().min(0).max(60000).parse(intervalMs);
     const target = manager.view(targetId);
-    if (target.state !== 'connected') throw new Error('目标会话当前未连接');
+    if (target.state !== 'connected') throw new Error(t('目标会话当前未连接'));
     if (target.profile.kind !== 'ssh' && target.profile.kind !== 'serial')
-      throw new Error('自动化脚本仅支持 SSH 和串口会话');
+      throw new Error(t('自动化脚本仅支持 SSH 和串口会话'));
     const { automationSaveOutput, automationOutputDirectory } = store.snapshot().settings;
     return automationRunner!.start(
       scriptName,
@@ -597,28 +611,28 @@ async function main() {
   handle('history:clear', () => history.clear());
   handle('dialog:key', async () => {
     const result = await dialog.showOpenDialog(window, {
-      title: '选择 SSH 私钥',
+      title: t('选择 SSH 私钥'),
       properties: ['openFile'],
     });
     return result.canceled ? undefined : result.filePaths[0];
   });
   handle('dialog:directory', async () => {
     const result = await dialog.showOpenDialog(window, {
-      title: '选择本地终端起始目录',
+      title: t('选择本地终端起始目录'),
       properties: ['openDirectory', 'createDirectory'],
     });
     return result.canceled ? undefined : result.filePaths[0];
   });
   handle('dialog:log-directory', async () => {
     const result = await dialog.showOpenDialog(window, {
-      title: '选择所有会话的日志保存位置',
+      title: t('选择所有会话的日志保存位置'),
       properties: ['openDirectory', 'createDirectory'],
     });
     return result.canceled ? undefined : result.filePaths[0];
   });
   handle('dialog:transfer-directory', async () => {
     const result = await dialog.showOpenDialog(window, {
-      title: '选择 ZMODEM 文件夹',
+      title: t('选择 ZMODEM 文件夹'),
       defaultPath: app.getPath('downloads'),
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -627,9 +641,9 @@ async function main() {
   handle('system:downloads-directory', () => app.getPath('downloads'));
   handle('dialog:wallpaper', async () => {
     const result = await dialog.showOpenDialog(window, {
-      title: '选择全局壁纸',
+      title: t('选择全局壁纸'),
       properties: ['openFile'],
-      filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+      filters: [{ name: t('图片'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
     });
     if (result.canceled || !result.filePaths[0]) return undefined;
     const file = result.filePaths[0];
@@ -647,7 +661,8 @@ async function main() {
   handle('system:open-external', async (input) => {
     const value = z.string().url().max(4096).parse(input);
     const url = new URL(value);
-    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('只允许打开 HTTP/HTTPS 地址');
+    if (!['http:', 'https:'].includes(url.protocol))
+      throw new Error(t('只允许打开 HTTP/HTTPS 地址'));
     await electronShell.openExternal(url.href);
   });
   handle('system:open-path', async (input) => {
@@ -664,10 +679,10 @@ async function main() {
     if (!/[\r\n]/.test(text)) return true;
     const result = await dialog.showMessageBox(window, {
       type: 'warning',
-      title: '确认多行粘贴',
-      message: '多行文本可能立即执行命令，是否继续？',
-      detail: text.slice(0, 1500) + (text.length > 1500 ? '\n…（预览已截断）' : ''),
-      buttons: ['取消', '粘贴'],
+      title: t('确认多行粘贴'),
+      message: t('多行文本可能立即执行命令，是否继续？'),
+      detail: text.slice(0, 1500) + (text.length > 1500 ? t('\n…（预览已截断）') : ''),
+      buttons: [t('取消'), t('粘贴')],
       defaultId: 0,
       cancelId: 0,
     });
@@ -684,9 +699,9 @@ async function main() {
       if (manager.active().length) {
         const answer = await dialog.showMessageBox(window, {
           type: 'question',
-          title: '退出 ShellXu',
-          message: `仍有 ${manager.active().length} 个连接，断开并退出？`,
-          buttons: ['取消', '退出'],
+          title: t('退出 ShellXu'),
+          message: t('仍有 {0} 个连接，断开并退出？', manager.active().length),
+          buttons: [t('取消'), t('退出')],
           defaultId: 0,
           cancelId: 0,
         });
@@ -708,7 +723,7 @@ async function main() {
         closingRequested = false;
         await dialog.showMessageBox(window, {
           type: 'error',
-          message: '保存配置或关闭会话失败，请重试。',
+          message: t('保存配置或关闭会话失败，请重试。'),
         });
       }
     })();
@@ -730,7 +745,7 @@ else {
     }
   });
   main().catch((e) => {
-    dialog.showErrorBox('ShellXu 启动失败', e instanceof Error ? e.message : '未知错误');
+    dialog.showErrorBox(t('ShellXu 启动失败'), e instanceof Error ? e.message : t('未知错误'));
     app.exit(1);
   });
 }

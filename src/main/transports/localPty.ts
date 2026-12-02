@@ -1,3 +1,4 @@
+import { t } from '../../shared/uiLanguage';
 import os from 'node:os';
 import path from 'node:path';
 import { access } from 'node:fs/promises';
@@ -15,7 +16,7 @@ const ensureDirectory = async (directory: string) => {
   try {
     await access(directory);
   } catch {
-    throw new Error(`起始目录不存在：${directory}`);
+    throw new Error(t('起始目录不存在：{0}', directory));
   }
 };
 
@@ -24,13 +25,13 @@ export class LocalPtyAdapter implements TransportAdapter {
   constructor(private temporaryDirectory: string) {}
 
   async open(input: Profile, ctx: TransportContext): Promise<Transport> {
-    if (input.kind !== 'local') throw new Error('本地终端配置无效');
+    if (input.kind !== 'local') throw new Error(t('本地终端配置无效'));
     const profile: LocalProfile = input;
     const shell = (await detectLocalShells()).find((item) => item.kind === profile.shell);
     if (!shell?.available || !shell.executable)
-      throw new Error(shell?.reason || `本地 Shell 不可用：${profile.shell}`);
+      throw new Error(shell?.reason || t('本地 Shell 不可用：{0}', profile.shell));
     if (profile.shell === 'wsl' && !shell.distributions?.includes(profile.distribution))
-      throw new Error(`WSL 发行版不存在：${profile.distribution || '未选择'}`);
+      throw new Error(t('WSL 发行版不存在：{0}', profile.distribution || t('未选择')));
 
     const windowsCwd = profile.shell === 'wsl' ? os.homedir() : profile.cwd || os.homedir();
     await ensureDirectory(windowsCwd);
@@ -83,7 +84,7 @@ export class LocalPtyAdapter implements TransportAdapter {
       }, 200);
     return {
       write: async (value) => {
-        if (closed) throw new Error('本地命令行已经退出');
+        if (closed) throw new Error(t('本地命令行已经退出'));
         const text = value.toString('utf8');
         if (profile.shell === 'cmd') {
           for (const character of text) {

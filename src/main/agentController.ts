@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { z } from 'zod';
@@ -108,7 +109,7 @@ class OutputBuffer {
         !Number.isSafeInteger(Number(raw)) ||
         Number(raw) > this.end
       )
-        throw new Error('OUTPUT_RESET: 输出游标已失效，请省略游标重新读取');
+        throw new Error(t('OUTPUT_RESET: 输出游标已失效，请省略游标重新读取'));
       offset = Number(raw);
     }
     const truncated = offset < this.start;
@@ -149,8 +150,9 @@ export class AgentController {
       this.expire();
       const lease = this.leases.get(id);
       if (owner && (!this.enabled || lease?.id !== owner))
-        throw new Error('LEASE_REVOKED: 控制权已失效');
-      if (lease && lease.id !== owner) throw new Error('SESSION_OWNED: 智能体控制中，请先接管会话');
+        throw new Error(t('LEASE_REVOKED: 控制权已失效'));
+      if (lease && lease.id !== owner)
+        throw new Error(t('SESSION_OWNED: 智能体控制中，请先接管会话'));
     });
     sessions.observeState((view) => this.stateChanged(view));
     this.timer = setInterval(() => this.expire(), 500);
@@ -189,7 +191,7 @@ export class AgentController {
     clearInterval(this.timer);
   }
   addClient(name: string) {
-    if (!this.enabled) throw new Error('CONTROL_DISABLED: 智能体控制未启用');
+    if (!this.enabled) throw new Error(t('CONTROL_DISABLED: 智能体控制未启用'));
     const id = randomUUID();
     this.clients.set(id, name.slice(0, 80));
     this.changed();
@@ -204,7 +206,7 @@ export class AgentController {
   }
   takeover(id: string) {
     if (!this.leases.delete(id)) return;
-    this.bootOperations.get(id)?.abort(new Error('LEASE_REVOKED: 会话已断开或控制权已释放'));
+    this.bootOperations.get(id)?.abort(new Error(t('LEASE_REVOKED: 会话已断开或控制权已释放')));
     this.sessions.setAgentControl(id, undefined);
     this.changes.emit('change');
     this.changed();
@@ -229,7 +231,7 @@ export class AgentController {
   }
   private connected(id: string) {
     const view = this.sessions.view(id);
-    if (view.state !== 'connected') throw new Error('SESSION_DISCONNECTED: 会话未连接');
+    if (view.state !== 'connected') throw new Error(t('SESSION_DISCONNECTED: 会话未连接'));
     return view;
   }
   private checkedLease(client: string, id: string, token: string, renew = true) {
@@ -237,7 +239,7 @@ export class AgentController {
     this.connected(id);
     const lease = this.leases.get(id);
     if (!lease || lease.id !== token || lease.clientId !== client)
-      throw new Error('LEASE_REVOKED: 控制权无效、已过期或已被接管');
+      throw new Error(t('LEASE_REVOKED: 控制权无效、已过期或已被接管'));
     if (renew) this.renew(lease, lease.ttl);
     return lease;
   }
@@ -264,9 +266,9 @@ export class AgentController {
     let outputGap = false;
     while (true) {
       if (!this.enabled || !this.clients.has(client))
-        throw new Error('CONTROL_DISABLED: 控制服务或客户端已关闭');
+        throw new Error(t('CONTROL_DISABLED: 控制服务或客户端已关闭'));
       if (this.output.get(id) !== buffer)
-        throw new Error('OUTPUT_RESET: 会话已断开或重连，请重新读取');
+        throw new Error(t('OUTPUT_RESET: 会话已断开或重连，请重新读取'));
       if (args.leaseId) this.checkedLease(client, id, args.leaseId, false);
       const chunk = buffer.read(nextCursor, 65536);
       nextCursor = chunk.nextCursor;
@@ -314,7 +316,7 @@ export class AgentController {
   }
   async dispatch(client: string, method: AgentMethod, input: unknown): Promise<unknown> {
     if (!this.enabled || !this.clients.has(client))
-      throw new Error('CONTROL_DISABLED: 客户端已断开或控制服务已关闭');
+      throw new Error(t('CONTROL_DISABLED: 客户端已断开或控制服务已关闭'));
     this.expire();
     if (method === 'get_serial_status')
       return this.sessions.serialStatus(agentSchemas.get_serial_status.parse(input).sessionId);
@@ -346,9 +348,9 @@ export class AgentController {
       const args = agentSchemas.acquire_session.parse(input);
       const view = this.connected(args.sessionId);
       if (view.transfer || this.automationBusy(view.id))
-        throw new Error('SESSION_BUSY: 自动化脚本或文件传输正在运行');
+        throw new Error(t('SESSION_BUSY: 自动化脚本或文件传输正在运行'));
       const prior = this.leases.get(view.id);
-      if (prior) throw new Error('SESSION_OWNED: 会话已有智能体占用，请释放原控制权');
+      if (prior) throw new Error(t('SESSION_OWNED: 会话已有智能体占用，请释放原控制权'));
       const lease: Lease = {
         id: randomUUID(),
         sessionId: view.id,
@@ -392,10 +394,10 @@ export class AgentController {
           this.changes.once('change', finish);
         });
         if (!this.enabled || !this.clients.has(client))
-          throw new Error('CONTROL_DISABLED: 控制服务或客户端已关闭');
+          throw new Error(t('CONTROL_DISABLED: 控制服务或客户端已关闭'));
         this.connected(args.sessionId);
         if (this.output.get(args.sessionId) !== buffer)
-          throw new Error('OUTPUT_RESET: 会话已重连，请重新读取');
+          throw new Error(t('OUTPUT_RESET: 会话已重连，请重新读取'));
         if (args.leaseId) this.checkedLease(client, args.sessionId, args.leaseId);
         result = buffer.read(args.cursor, args.maxBytes);
       }
@@ -419,7 +421,7 @@ export class AgentController {
         const lease = this.checkedLease(client, args.sessionId, args.leaseId);
         const view = this.connected(args.sessionId);
         if (view.transfer || this.automationBusy(view.id))
-          throw new Error('SESSION_BUSY: 会话正在传输或运行脚本');
+          throw new Error(t('SESSION_BUSY: 会话正在传输或运行脚本'));
         if (request.method === 'reconnect_serial')
           return this.sessions.reconnectSerial(view.id, lease.id);
         const buffer = this.output.get(view.id) || new OutputBuffer();
@@ -431,17 +433,18 @@ export class AgentController {
             JSON.stringify(value.replace(/[\x00-\x1f\x7f-\x9f]/g, ' '));
           const logged = this.sessions.markAgentLog(
             view.id,
-            `[智能体 ${at} ${printable(lease.clientName)}] ${action} ${printable(text)}`,
+            t('[智能体 {0} {1}] {2} {3}', at, printable(lease.clientName), action, printable(text)),
           );
           return { logged, at, sessionId: view.id, outputCursor };
         };
-        if (request.method === 'mark_debug_log') return marker('标记', request.args.text);
+        if (request.method === 'mark_debug_log') return marker(t('标记'), request.args.text);
         if (request.method === 'reboot_into_uboot') {
-          if (view.profile.kind !== 'serial') throw new Error('NOT_SERIAL: 此操作仅支持串口会话');
+          if (view.profile.kind !== 'serial')
+            throw new Error(t('NOT_SERIAL: 此操作仅支持串口会话'));
           const operation = new AbortController();
           this.bootOperations.set(view.id, operation);
           try {
-            marker('启动中断', `reboot · 按键 ${request.args.key}`);
+            marker(t('启动中断'), t('reboot · 按键 {0}', request.args.key));
             const result = await rebootIntoUboot(request.args, {
               signal: operation.signal,
               observe: (receive) =>
@@ -476,7 +479,7 @@ export class AgentController {
             : keys[request.args.key];
         if (request.method === 'send_command')
           marker(
-            '发送命令',
+            t('发送命令'),
             request.args.text.length > 1024
               ? request.args.text.slice(0, 1024) + '…'
               : request.args.text,
@@ -486,7 +489,7 @@ export class AgentController {
           sent: true,
           sessionId: view.id,
           outputCursor,
-          message: '输入已发送；不代表命令执行成功',
+          message: t('输入已发送；不代表命令执行成功'),
         };
       });
     this.queues.set(args.sessionId, job);

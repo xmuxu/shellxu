@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import {
@@ -87,7 +88,7 @@ export function normalizeAutomationScriptName(input: string) {
     .replace(/\.(ps1|py)$/i, '')
     .trim();
   if (!scriptNamePattern.test(name))
-    throw new Error('脚本名称仅支持中文、英文、数字、空格、连字符和下划线，最多 60 个字符');
+    throw new Error(t('脚本名称仅支持中文、英文、数字、空格、连字符和下划线，最多 60 个字符'));
   return name;
 }
 
@@ -157,7 +158,7 @@ export class AutomationScriptStore {
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code || '';
       if (['ENOENT', 'ENOTDIR', 'EISDIR', 'EACCES', 'EPERM'].includes(code))
-        throw new Error('脚本文件已移走、删除或暂时无法访问');
+        throw new Error(t('脚本文件已移走、删除或暂时无法访问'));
       throw error;
     }
   }
@@ -167,7 +168,7 @@ export class AutomationScriptStore {
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     } catch {
-      throw new Error('请将 Python 脚本保存为 UTF-8 后再打开');
+      throw new Error(t('请将 Python 脚本保存为 UTF-8 后再打开'));
     }
   }
   async save(name: string, content: string, language: AutomationScriptLanguage = 'powershell') {
@@ -179,7 +180,7 @@ export class AutomationScriptStore {
   }
   private async writeScript(file: string, content: string, language: AutomationScriptLanguage) {
     if (Buffer.byteLength(content, 'utf8') > maxScriptBytes)
-      throw new Error('脚本文件不能超过 1 MB');
+      throw new Error(t('脚本文件不能超过 1 MB'));
     const temporary = `${file}.${randomUUID()}.tmp`;
     try {
       const source = language === 'powershell' ? '\uFEFF' + content : content;
@@ -203,7 +204,7 @@ export class AutomationScriptStore {
   }
   async saveAs(file: string, content: string, language: AutomationScriptLanguage = 'powershell') {
     if (languageForPath(file) !== language)
-      throw new Error(`请选择 ${automationScriptTypes[language].extension} 文件`);
+      throw new Error(t('请选择 {0} 文件', automationScriptTypes[language].extension));
     await this.writeScript(file, content, language);
     const script = await this.importFile(file);
     this.lastSaveDirectory = path.dirname(file);
@@ -212,15 +213,15 @@ export class AutomationScriptStore {
   }
   async importFile(source: string) {
     const language = languageForPath(source);
-    if (!language) throw new Error('仅支持导入 .ps1 和 .py 脚本');
+    if (!language) throw new Error(t('仅支持导入 .ps1 和 .py 脚本'));
     const original =
       path
         .basename(source, path.extname(source))
         .replace(/[^\p{L}\p{N}_ -]/gu, '_')
         .slice(0, 55)
-        .trim() || '脚本';
+        .trim() || t('脚本');
     const content = await this.readScript(source, language);
-    if (Buffer.byteLength(content) > maxScriptBytes) throw new Error('脚本文件不能超过 1 MB');
+    if (Buffer.byteLength(content) > maxScriptBytes) throw new Error(t('脚本文件不能超过 1 MB'));
     const scripts = (await this.list()).filter((item) => item.language === language);
     const known = scripts.find(
       (item) => this.file(item.name, language).toLowerCase() === source.toLowerCase(),
@@ -332,7 +333,7 @@ export class AutomationScriptRunner {
       if (run.finished) continue;
       if (event.type === 'state' && event.session.id === run.sessionId) {
         if (event.session.state !== 'connected')
-          void this.stop(run.id, '目标会话已断开，脚本已停止');
+          void this.stop(run.id, t('目标会话已断开，脚本已停止'));
       }
     }
   }
@@ -349,7 +350,7 @@ export class AutomationScriptRunner {
       this.startingSessions.has(sessionId) ||
       [...this.active.values()].some((run) => run.sessionId === sessionId && !run.finished)
     )
-      throw new Error('此会话已有自动化脚本在后台运行；请先停止该脚本');
+      throw new Error(t('此会话已有自动化脚本在后台运行；请先停止该脚本'));
     this.startingSessions.add(sessionId);
     try {
       return await this.startRun(
@@ -384,9 +385,9 @@ export class AutomationScriptRunner {
     const scriptName = normalizeAutomationScriptName(name);
     this.sessions.assertInputAllowed(sessionId);
     const target = this.sessions.view(sessionId);
-    if (target.state !== 'connected') throw new Error('目标会话当前未连接');
+    if (target.state !== 'connected') throw new Error(t('目标会话当前未连接'));
     if (target.profile.kind !== 'serial' && target.profile.kind !== 'ssh')
-      throw new Error('自动化脚本仅支持 SSH 和串口会话');
+      throw new Error(t('自动化脚本仅支持 SSH 和串口会话'));
     const defaultSessionName =
       target.profile.kind === 'serial' &&
       target.profile.name.toLocaleLowerCase() !== target.profile.path.toLocaleLowerCase()
@@ -403,9 +404,9 @@ export class AutomationScriptRunner {
       const available =
         path.isAbsolute(outputDirectory) &&
         (await stat(outputDirectory).catch(() => undefined))?.isDirectory();
-      if (!available) throw new Error('运行输出保存目录不可用，请重新选择目录');
+      if (!available) throw new Error(t('运行输出保存目录不可用，请重新选择目录'));
       await access(outputDirectory, constants.W_OK).catch(() => {
-        throw new Error('运行输出保存目录不可写，请重新选择目录');
+        throw new Error(t('运行输出保存目录不可写，请重新选择目录'));
       });
     }
     const id = randomUUID();
@@ -437,7 +438,7 @@ export class AutomationScriptRunner {
       });
       this.sessions.assertInputAllowed(sessionId);
       if (this.sessions.view(sessionId).state !== 'connected')
-        throw new Error('目标会话当前未连接');
+        throw new Error(t('目标会话当前未连接'));
     } catch (error) {
       server.close();
       await unlink(bootstrapPath).catch(() => {});
@@ -491,7 +492,7 @@ export class AutomationScriptRunner {
     };
     this.active.set(id, run);
     log?.on('error', (error) => {
-      if (!run.finished) void this.fail(run, `执行记录写入失败：${error.message}`);
+      if (!run.finished) void this.fail(run, t('执行记录写入失败：{0}', error.message));
     });
     server.on('connection', (socket) => {
       if (run.socket || run.finished) {
@@ -504,7 +505,7 @@ export class AutomationScriptRunner {
       socket.on('data', (chunk: string) => {
         pending += chunk;
         if (pending.length > 1024 * 1024) {
-          void this.fail(run, '脚本发送请求超出大小限制');
+          void this.fail(run, t('脚本发送请求超出大小限制'));
           return;
         }
         let end;
@@ -516,13 +517,13 @@ export class AutomationScriptRunner {
       });
       socket.on('error', (error) => {
         if (!run.finished && !run.stopping)
-          void this.fail(run, `脚本发送通道错误：${error.message}`);
+          void this.fail(run, t('脚本发送通道错误：{0}', error.message));
       });
       socket.on('close', () => {
         if (!run.finished && !run.stopping && !run.scriptDone && !run.childExited) {
           run.socketCloseTimer = setTimeout(() => {
             if (!run.finished && !run.stopping && !run.scriptDone && !run.childExited)
-              void this.fail(run, '脚本发送通道已意外关闭');
+              void this.fail(run, t('脚本发送通道已意外关闭'));
           }, 250);
         }
       });
@@ -533,7 +534,7 @@ export class AutomationScriptRunner {
     child.stderr.on('data', (text: string) => this.output(run, 'error', text));
     child.on(
       'error',
-      (error) => void this.fail(run, `无法启动 ${languageLabel}：${error.message}`),
+      (error) => void this.fail(run, t('无法启动 {0}：{1}', languageLabel, error.message)),
     );
     child.on('exit', () => {
       run.childExited = true;
@@ -550,7 +551,8 @@ export class AutomationScriptRunner {
       void this.finish(
         run,
         status,
-        run.stopping || (code === 0 ? '脚本运行完成' : `${languageLabel} 退出码：${code}`),
+        run.stopping ||
+          (code === 0 ? t('脚本运行完成') : t('{0} 退出码：{1}', languageLabel, code)),
         code ?? undefined,
       );
     });
@@ -563,21 +565,27 @@ export class AutomationScriptRunner {
       logPath,
     });
     log?.write(
-      `[${new Date().toISOString()}] [start] ${scriptName} -> ${sessionName}, 间隔 ${interval} ms\n`,
+      t(
+        '[{0}] [start] {1} -> {2}, 间隔 {3} ms\n',
+        new Date().toISOString(),
+        scriptName,
+        sessionName,
+        interval,
+      ),
     );
     return id;
   }
   private async processRequest(run: ActiveRun, socket: Socket, line: string) {
     let text = '';
     try {
-      if (run.finished || run.stopping) throw new Error(run.stopping || '脚本已停止');
+      if (run.finished || run.stopping) throw new Error(run.stopping || t('脚本已停止'));
       const request = JSON.parse(line) as { type?: unknown; text?: unknown };
       if (request.type === 'done') {
         run.scriptDone = true;
         return;
       }
       if (typeof request.text !== 'string' || request.text.length > 65536)
-        throw new Error('发送命令无效或超过 64 KB');
+        throw new Error(t('发送命令无效或超过 64 KB'));
       if (run.lastSentAt && run.intervalMs) {
         const remaining = run.intervalMs - (Date.now() - run.lastSentAt);
         if (remaining > 0)
@@ -593,13 +601,13 @@ export class AutomationScriptRunner {
             };
           });
       }
-      if (run.finished || run.stopping) throw new Error(run.stopping || '脚本已停止');
+      if (run.finished || run.stopping) throw new Error(run.stopping || t('脚本已停止'));
       const target = this.sessions.view(run.sessionId);
-      if (target.state !== 'connected') throw new Error('目标会话已断开，脚本已停止');
+      if (target.state !== 'connected') throw new Error(t('目标会话已断开，脚本已停止'));
       text = request.text;
       await this.sessions.write(run.sessionId, text + '\r');
       if (this.sessions.view(run.sessionId).state !== 'connected')
-        throw new Error('目标会话已断开，脚本已停止');
+        throw new Error(t('目标会话已断开，脚本已停止'));
       run.lastSentAt = Date.now();
       this.output(run, 'sent', text);
       socket.write(`${JSON.stringify({ ok: true })}\n`);
@@ -617,7 +625,7 @@ export class AutomationScriptRunner {
     this.output(run, 'error', message);
     run.child.kill();
   }
-  async stop(id: string, message = '用户停止了脚本') {
+  async stop(id: string, message = t('用户停止了脚本')) {
     const run = this.active.get(id);
     if (!run || run.id !== id || run.finished || run.stopping) return;
     run.stopping = message;
@@ -628,7 +636,7 @@ export class AutomationScriptRunner {
     const runs = [...this.active.values()].filter((run) => !run.finished);
     await Promise.all(
       runs.map(async (run) => {
-        await this.stop(run.id, 'ShellXu 正在退出，脚本已停止');
+        await this.stop(run.id, t('ShellXu 正在退出，脚本已停止'));
         if (run.finished) return;
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, 2000);

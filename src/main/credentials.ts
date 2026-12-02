@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { spawn } from 'node:child_process';
 
 export interface CredentialVault {
@@ -49,7 +50,7 @@ switch ($request.operation) {
 export class WindowsCredentialVault implements CredentialVault {
   constructor(private temporaryDirectory?: string) {}
   private async run(operation: string, id: string, secret?: string): Promise<string | undefined> {
-    if (process.platform !== 'win32') throw new Error('凭据保存仅支持 Windows 凭据管理器');
+    if (process.platform !== 'win32') throw new Error(t('凭据保存仅支持 Windows 凭据管理器'));
     return new Promise((resolve, reject) => {
       const executable =
         (process.env.SystemRoot || 'C:\\Windows') +
@@ -76,7 +77,7 @@ export class WindowsCredentialVault implements CredentialVault {
       const timer = setTimeout(() => {
         failed = true;
         child.kill();
-        reject(new Error('Windows 凭据管理器响应超时'));
+        reject(new Error(t('Windows 凭据管理器响应超时')));
       }, 15000);
       child.stdout.setEncoding('utf8').on('data', (d) => {
         output += d;
@@ -86,16 +87,16 @@ export class WindowsCredentialVault implements CredentialVault {
       child.on('error', () => {
         clearTimeout(timer);
         failed = true;
-        reject(new Error('无法启动 Windows 凭据管理器'));
+        reject(new Error(t('无法启动 Windows 凭据管理器')));
       });
       child.on('close', (code) => {
         clearTimeout(timer);
         if (failed) return;
-        if (code !== 0) return reject(new Error('Windows 凭据管理器操作失败，请检查系统权限'));
+        if (code !== 0) return reject(new Error(t('Windows 凭据管理器操作失败，请检查系统权限')));
         try {
           resolve(JSON.parse(output.replace(/^\uFEFF/, '')) ?? undefined);
         } catch {
-          reject(new Error('Windows 凭据管理器返回无效结果'));
+          reject(new Error(t('Windows 凭据管理器返回无效结果')));
         }
       });
       child.stdin.end(JSON.stringify({ operation, id, secret }));

@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { execFile } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import path from 'node:path';
@@ -86,21 +87,21 @@ export async function detectLocalShells(): Promise<LocalShellInfo[]> {
       label: 'PowerShell 7',
       available: Boolean(pwsh),
       executable: pwsh,
-      reason: pwsh ? undefined : '未在 PATH 中发现 pwsh.exe',
+      reason: pwsh ? undefined : t('未在 PATH 中发现 pwsh.exe'),
     },
     {
       kind: 'powershell',
       label: 'Windows PowerShell',
       available: await exists(powershell),
       executable: powershell,
-      reason: (await exists(powershell)) ? undefined : '系统未提供 Windows PowerShell',
+      reason: (await exists(powershell)) ? undefined : t('系统未提供 Windows PowerShell'),
     },
     {
       kind: 'cmd',
-      label: '命令提示符',
+      label: t('命令提示符'),
       available: await exists(cmd),
       executable: cmd,
-      reason: (await exists(cmd)) ? undefined : '系统未提供 cmd.exe',
+      reason: (await exists(cmd)) ? undefined : t('系统未提供 cmd.exe'),
     },
     {
       kind: 'wsl',
@@ -108,14 +109,14 @@ export async function detectLocalShells(): Promise<LocalShellInfo[]> {
       available: distributions.length > 0,
       executable: (await exists(wsl)) ? wsl : undefined,
       distributions,
-      reason: distributions.length ? undefined : '未发现已安装的 WSL 发行版',
+      reason: distributions.length ? undefined : t('未发现已安装的 WSL 发行版'),
     },
     {
       kind: 'gitBash',
       label: 'Git Bash',
       available: Boolean(gitBash),
       executable: gitBash,
-      reason: gitBash ? undefined : '未发现 Git Bash',
+      reason: gitBash ? undefined : t('未发现 Git Bash'),
     },
   ];
 }

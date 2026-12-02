@@ -1,4 +1,5 @@
 import type { Settings } from '../shared/model';
+import { t } from '../shared/uiLanguage';
 import {
   terminalColorKeys,
   type TerminalThemeId,
@@ -171,6 +172,7 @@ export function themeOptions(settings: ThemeSettings) {
   const items = [
     ...terminalThemeOptions.map((option) => ({
       ...option,
+      name: t(option.name),
       custom: false,
       modified: Boolean(
         settings.themeOverrides[option.id] &&

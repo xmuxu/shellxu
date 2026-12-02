@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { t, uiLanguageOptions } from './uiLanguage';
 import {
   normalizeTerminalTheme,
   terminalThemeIds,
@@ -171,6 +172,7 @@ export const settingsSchema = z
     logDirectory: z.string().max(4096).default(''),
     logPrintEmptyLines: z.boolean().default(true),
     logDailyRotation: z.boolean().default(true),
+    uiLanguage: z.enum(uiLanguageOptions).default('system'),
     automationCommandIntervalMs: z.number().int().min(0).max(60000).default(100),
     automationLastScript: z.string().max(100).default(''),
     automationSaveOutput: z.boolean().default(false),
@@ -232,7 +234,7 @@ export const settingsSchema = z
         ctx.addIssue({
           code: 'custom',
           path: ['keywordRules', index, 'pattern'],
-          message: `无效的正则表达式：${rule.pattern}`,
+          message: t('无效的正则表达式：{0}', rule.pattern),
         });
       }
     }
@@ -367,6 +369,7 @@ export type LocalShellInfo = {
 export type Bootstrap = {
   profiles: Profile[];
   settings: Settings;
+  systemLanguage: string;
   version: string;
   wallpaperData?: string;
   maximized: boolean;

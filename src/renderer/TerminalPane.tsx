@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import {
   forwardRef,
   useEffect,
@@ -130,7 +131,7 @@ export default forwardRef<
     if (state.current !== 'connected') return;
     try {
       const value = text ?? (await api.clipboardRead());
-      if (value.length > 1024 * 1024) throw new Error('单次粘贴最多支持 1 MB 文本');
+      if (value.length > 1024 * 1024) throw new Error(t('单次粘贴最多支持 1 MB 文本'));
       if (await api.confirmPaste(value)) {
         terminal.current?.clearSelection();
         terminal.current?.paste(value);
@@ -332,6 +333,9 @@ export default forwardRef<
       queueShiftRecovery(candidate);
     };
     const clearComposition = () => {
+      // xterm clears its textarea on blur, but its composition view can stay
+      // active if Windows does not send compositionend during a focus change.
+      if (ime.composing) textarea.dispatchEvent(new CompositionEvent('compositionend'));
       ime.composing = false;
       ime.latinDraft = '';
       ime.endedAt = 0;
@@ -690,7 +694,7 @@ export default forwardRef<
       reconnectPending.current = false;
       const term = terminal.current;
       if (session.profile.kind === 'serial') term?.write('\x0f\x1b(B\x1b)B');
-      term?.write('\r\n\x1b[32m[ShellXu] 已重新建立连接。\x1b[0m\r\n');
+      term?.write(t('\r\n\u001b[32m[ShellXu] 已重新建立连接。\u001b[0m\r\n'));
       requestAnimationFrame(() => {
         fit.current?.fit();
         term?.scrollToBottom();
@@ -702,8 +706,11 @@ export default forwardRef<
       if (session.profile.kind === 'serial') terminal.current?.write('\x0f\x1b(B\x1b)B');
       terminal.current?.write(
         session.profile.kind === 'local'
-          ? `\r\n\x1b[31m[ShellXu] 本地命令行已退出${session.exitCode === undefined ? '' : `（退出码 ${session.exitCode}）`}，按回车键重新启动。\x1b[0m\r\n`
-          : '\r\n\x1b[31m[ShellXu] 当前会话已经断开，按回车键重新连接。\x1b[0m\r\n',
+          ? t(
+              '\r\n\u001b[31m[ShellXu] 本地命令行已退出{0}，按回车键重新启动。\u001b[0m\r\n',
+              session.exitCode === undefined ? '' : t('（退出码 {0}）', session.exitCode),
+            )
+          : t('\r\n\u001b[31m[ShellXu] 当前会话已经断开，按回车键重新连接。\u001b[0m\r\n'),
       );
     }
   }, [session.state]);
@@ -752,15 +759,15 @@ export default forwardRef<
         event.preventDefault();
         setDragging(false);
         const profile = session.profile;
-        if (profile.kind === 'ssh') return onError('SSH 会话暂不支持拖入本地路径');
-        if (session.state !== 'connected') return onError('请先连接会话');
+        if (profile.kind === 'ssh') return onError(t('SSH 会话暂不支持拖入本地路径'));
+        if (session.state !== 'connected') return onError(t('请先连接会话'));
         const files = [...event.dataTransfer.files];
         if (!files.length) return;
         try {
           if (profile.kind === 'serial') {
-            if (files.length !== 1) return onError('每次请拖入一个文件');
+            if (files.length !== 1) return onError(t('每次请拖入一个文件'));
             const path = api.filePath(files[0]);
-            if (!path) throw new Error('无法读取本地文件路径');
+            if (!path) throw new Error(t('无法读取本地文件路径'));
             onFileDrop({ path, name: files[0].name, size: files[0].size });
           } else {
             const value = files
@@ -768,7 +775,7 @@ export default forwardRef<
               .filter(Boolean)
               .map((path) => quoteLocalPath(path, profile.shell))
               .join(' ');
-            if (!value) throw new Error('无法读取本地路径');
+            if (!value) throw new Error(t('无法读取本地路径'));
             void api.write(session.id, value).catch((error) => onError(errorText(error)));
           }
         } catch (error) {
@@ -780,9 +787,9 @@ export default forwardRef<
         <div className="terminal-search">
           <Search size={15} />
           <input
-            aria-label="终端内搜索"
+            aria-label={t('终端内搜索')}
             ref={searchInput}
-            placeholder="搜索终端内容…"
+            placeholder={t('搜索终端内容…')}
             value={query}
             onChange={(e) => find(e.target.value)}
             onKeyDown={(e) => {
@@ -793,15 +800,15 @@ export default forwardRef<
               }
             }}
           />
-          {!found && <small>无匹配</small>}
-          <button title="上一个" onClick={() => find(query, true)}>
+          {!found && <small>{t('无匹配')}</small>}
+          <button title={t('上一个')} onClick={() => find(query, true)}>
             <ArrowUp size={16} />
           </button>
-          <button title="下一个" onClick={() => find(query)}>
+          <button title={t('下一个')} onClick={() => find(query)}>
             <ArrowDown size={16} />
           </button>
           <button
-            aria-label="关闭搜索"
+            aria-label={t('关闭搜索')}
             onClick={() => {
               setSearching(false);
               search.current?.clearDecorations();
@@ -819,14 +826,17 @@ export default forwardRef<
           onClick={() => {
             terminal.current?.scrollToBottom();
             updateScrolledBack(false);
+            terminal.current?.focus();
           }}
         >
-          日志继续接收中 · 回到底部
+          {t('日志继续接收中 · 回到底部')}{' '}
         </button>
       )}
       {dragging && (
         <div className="terminal-drop-zone">
-          {session.profile.kind === 'serial' ? '松开发送文件到串口' : '松开以插入引用后的本地路径'}
+          {session.profile.kind === 'serial'
+            ? t('松开发送文件到串口')
+            : t('松开以插入引用后的本地路径')}
         </div>
       )}
       <div className="terminal-mount" ref={container} />

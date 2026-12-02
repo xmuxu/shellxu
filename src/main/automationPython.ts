@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -9,10 +10,10 @@ const storeAliasDirectory = /(?:^|[\\/])WindowsApps[\\/]?$/i;
 
 export async function inspectPython(executable: string) {
   if (!path.isAbsolute(executable) || path.basename(executable).toLowerCase() !== 'python.exe')
-    throw new Error('请选择已安装的 python.exe');
+    throw new Error(t('请选择已安装的 python.exe'));
   if (storeAliasDirectory.test(path.dirname(executable)))
-    throw new Error('请选择 Python 安装目录或虚拟环境中的 python.exe');
-  if (!existsSync(executable)) throw new Error('找不到选定的 python.exe');
+    throw new Error(t('请选择 Python 安装目录或虚拟环境中的 python.exe'));
+  if (!existsSync(executable)) throw new Error(t('找不到选定的 python.exe'));
   let stdout: string;
   try {
     ({ stdout } = await exec(
@@ -21,13 +22,15 @@ export async function inspectPython(executable: string) {
       probeOptions,
     ));
   } catch {
-    throw new Error('无法运行选定的 Python，请检查安装或重新选择 python.exe');
+    throw new Error(t('无法运行选定的 Python，请检查安装或重新选择 python.exe'));
   }
   const version = stdout.trim();
   const match = /^(\d+)\.(\d+)\.\d+$/.exec(version);
-  if (!match) throw new Error('无法识别选定解释器的 Python 版本');
+  if (!match) throw new Error(t('无法识别选定解释器的 Python 版本'));
   if (+match[1] !== 3 || +match[2] < 7)
-    throw new Error(`检测到 Python ${version}，ShellXu 需要 Python 3.7 或更高的 Python 3 版本`);
+    throw new Error(
+      t('检测到 Python {0}，ShellXu 需要 Python 3.7 或更高的 Python 3 版本', version),
+    );
   return { executable, version };
 }
 
@@ -63,7 +66,7 @@ export async function findAutomationPython(configuredPath: string) {
     }
   }
   if (failure) throw failure;
-  throw new Error('未检测到 Python。请安装 Python 3.7 或以上版本，或手动选择 python.exe');
+  throw new Error(t('未检测到 Python。请安装 Python 3.7 或以上版本，或手动选择 python.exe'));
 }
 
 // Executed by Python 3.7 and newer. Reuse the PowerShell runner's per-run pipe.

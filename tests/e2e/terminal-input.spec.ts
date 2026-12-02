@@ -273,6 +273,47 @@ test('中文候选词正常提交后按 Shift 不补发旧拼音', async () => {
   }
 });
 
+test('菜单打断中文组字后恢复终端焦点，旧拼音不发送', async () => {
+  const server = await startSshServer();
+  const { app, page } = await launch();
+  try {
+    await connectSsh(page, server.port);
+    const terminal = page.locator('.terminal-pane.active');
+    const input = terminal.locator('.xterm-helper-textarea');
+    await expect(input).toBeFocused();
+    const before = server.received.join('').length;
+    await input.evaluate((element: HTMLTextAreaElement) => {
+      element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      element.value = 'zanshi';
+      element.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: 'zanshi' }));
+    });
+    await expect(terminal.locator('.composition-view.active')).toHaveText('zanshi');
+    await page.locator('.app-menu-bar').getByRole('button', { name: '编辑', exact: true }).click();
+    await expect(input).not.toBeFocused();
+    await expect(terminal.locator('.composition-view.active')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(input).toBeFocused();
+
+    await page.locator('.app-menu-bar').getByRole('button', { name: '关于', exact: true }).click();
+    await page.getByRole('button', { name: '关闭关于' }).click();
+    await expect(input).toBeFocused();
+    await input.evaluate((element: HTMLTextAreaElement) => {
+      element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      element.value = '恢复';
+      element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '恢复' }));
+    });
+    await expect.poll(() => server.received.join('').slice(before)).toBe('恢复');
+
+    const command = page.getByLabel('输入命令', { exact: true });
+    await command.focus();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(command).toBeFocused();
+  } finally {
+    await app.close();
+    await server.close();
+  }
+});
+
 test('终端滚动条常显并加长，保留1px边距且拖动不改变文字布局', async () => {
   const server = await startSshServer();
   const { app, page } = await launch();

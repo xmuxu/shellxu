@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import {
   cloneElement,
   isValidElement,
@@ -174,7 +175,7 @@ export default function ConnectionDialog({
             .filter(Boolean)
             .map((line) => {
               const separator = line.indexOf('=');
-              if (separator < 1) throw new Error(`环境变量格式错误：${line}`);
+              if (separator < 1) throw new Error(t('环境变量格式错误：{0}', line));
               return [line.slice(0, separator).trim(), line.slice(separator + 1)];
             }),
         );
@@ -232,15 +233,15 @@ export default function ConnectionDialog({
           .map(
             (i) =>
               ({
-                name: '请输入会话名称',
-                host: '请输入主机地址',
-                username: '请输入用户名',
-                path: '请选择或输入串口',
-                port: '端口范围为 1–65535',
-                baudRate: '请输入有效波特率',
-                shell: '请选择可用的本地 Shell',
-                distribution: '请选择 WSL 发行版',
-              })[String(i.path[0])] || i.message,
+                name: t('请输入会话名称'),
+                host: t('请输入主机地址'),
+                username: t('请输入用户名'),
+                path: t('请选择或输入串口'),
+                port: t('端口范围为 1–65535'),
+                baudRate: t('请输入有效波特率'),
+                shell: t('请选择可用的本地 Shell'),
+                distribution: t('请选择 WSL 发行版'),
+              })[String(i.path[0])] || t(i.message),
           )
           .join('；'),
       );
@@ -277,10 +278,22 @@ export default function ConnectionDialog({
           <div>
             <div className="eyebrow">CONNECTION</div>
             <h2 id="connection-title">
-              {{ new: '新建连接', edit: '编辑连接', quick: '快速连接', connect: '连接会话' }[mode]}
+              {
+                {
+                  new: t('新建连接'),
+                  edit: t('编辑连接'),
+                  quick: t('快速连接'),
+                  connect: t('连接会话'),
+                }[mode]
+              }
             </h2>
           </div>
-          <button className="icon-button" aria-label="关闭对话框" onClick={onClose} disabled={busy}>
+          <button
+            className="icon-button"
+            aria-label={t('关闭对话框')}
+            onClick={onClose}
+            disabled={busy}
+          >
             <X size={20} />
           </button>
         </header>
@@ -295,7 +308,7 @@ export default function ConnectionDialog({
               <Server size={19} />
               <div>
                 <strong>SSH</strong>
-                <small>远程服务器</small>
+                <small>{t('远程服务器')}</small>
               </div>
               {kind === 'ssh' && <Check size={16} />}
             </button>
@@ -307,8 +320,8 @@ export default function ConnectionDialog({
             >
               <Cable size={19} />
               <div>
-                <strong>串口</strong>
-                <small>本地设备调试</small>
+                <strong>{t('串口')}</strong>
+                <small>{t('本地设备调试')}</small>
               </div>
               {kind === 'serial' && <Check size={16} />}
             </button>
@@ -320,31 +333,31 @@ export default function ConnectionDialog({
             >
               <SquareTerminal size={19} />
               <div>
-                <strong>本地终端</strong>
+                <strong>{t('本地终端')}</strong>
                 <small>PowerShell / CMD / WSL</small>
               </div>
               {kind === 'local' && <Check size={16} />}
             </button>
           </div>
           <fieldset disabled={busy} className="form-grid">
-            <Field label="会话名称">
+            <Field label={t('会话名称')}>
               <input
                 autoFocus
                 placeholder={
                   kind === 'ssh'
-                    ? '例如：开发服务器'
+                    ? t('例如：开发服务器')
                     : kind === 'serial'
-                      ? '例如：开发板 Console'
-                      : '例如：项目 PowerShell'
+                      ? t('例如：开发板 Console')
+                      : t('例如：项目 PowerShell')
                 }
                 value={form.name}
                 onChange={(e) => set('name', e.target.value)}
                 maxLength={100}
               />
             </Field>
-            <Field label="分组">
+            <Field label={t('分组')}>
               <input
-                placeholder="默认分组"
+                placeholder={t('默认分组')}
                 value={form.group}
                 onChange={(e) => set('group', e.target.value)}
                 maxLength={60}
@@ -352,14 +365,14 @@ export default function ConnectionDialog({
             </Field>
             {kind === 'ssh' ? (
               <>
-                <Field label="主机地址">
+                <Field label={t('主机地址')}>
                   <input
                     placeholder="192.168.1.100"
                     value={form.host}
                     onChange={(e) => set('host', e.target.value)}
                   />
                 </Field>
-                <Field label="端口">
+                <Field label={t('端口')}>
                   <input
                     type="number"
                     min={1}
@@ -368,7 +381,7 @@ export default function ConnectionDialog({
                     onChange={(e) => set('port', e.target.value)}
                   />
                 </Field>
-                <Field label="用户名">
+                <Field label={t('用户名')}>
                   <input
                     placeholder="root"
                     autoComplete="off"
@@ -376,7 +389,7 @@ export default function ConnectionDialog({
                     onChange={(e) => set('username', e.target.value)}
                   />
                 </Field>
-                <Field label="认证方式">
+                <Field label={t('认证方式')}>
                   <select
                     value={form.auth}
                     onChange={(e) => {
@@ -385,21 +398,21 @@ export default function ConnectionDialog({
                       setSecretTouched(false);
                     }}
                   >
-                    <option value="password">密码</option>
-                    <option value="key">私钥</option>
+                    <option value="password">{t('密码')}</option>
+                    <option value="key">{t('私钥')}</option>
                   </select>
                 </Field>
                 {form.auth === 'key' && (
-                  <Field label="私钥文件" wide>
+                  <Field label={t('私钥文件')} wide>
                     <div className="input-action">
                       <input
-                        placeholder="选择已有私钥文件"
+                        placeholder={t('选择已有私钥文件')}
                         value={form.privateKeyPath}
                         onChange={(e) => set('privateKeyPath', e.target.value)}
                       />
                       <button
                         type="button"
-                        title="选择私钥文件"
+                        title={t('选择私钥文件')}
                         onClick={() =>
                           void api
                             .pickKey()
@@ -414,15 +427,15 @@ export default function ConnectionDialog({
                     </div>
                   </Field>
                 )}
-                <Field label={form.auth === 'key' ? '私钥口令（可选）' : '密码'} wide>
+                <Field label={form.auth === 'key' ? t('私钥口令（可选）') : t('密码')} wide>
                   <input
                     type="password"
                     autoComplete="new-password"
                     value={secret}
                     placeholder={
                       initial?.kind === 'ssh' && initial.remember
-                        ? '留空沿用已保存的凭据'
-                        : '仅用于本次连接，除非勾选记住'
+                        ? t('留空沿用已保存的凭据')
+                        : t('仅用于本次连接，除非勾选记住')
                     }
                     onChange={(e) => {
                       setSecret(e.target.value);
@@ -438,10 +451,12 @@ export default function ConnectionDialog({
                       checked={remember}
                       onChange={(e) => setRemember(e.target.checked)}
                     />
-                    使用 Windows 凭据管理器记住{form.auth === 'key' ? '口令' : '密码'}
+                    {form.auth === 'key'
+                      ? t('使用 Windows 凭据管理器记住口令')
+                      : t('使用 Windows 凭据管理器记住密码')}
                   </label>
                 )}
-                <Field label="连接超时（秒）">
+                <Field label={t('连接超时（秒）')}>
                   <input
                     type="number"
                     min={3}
@@ -456,9 +471,9 @@ export default function ConnectionDialog({
                     checked={keepAlive}
                     onChange={(e) => setKeepAlive(e.target.checked)}
                   />
-                  启用 SSH KeepAlive
+                  {t('启用 SSH KeepAlive')}{' '}
                 </label>
-                <Field label="KeepAlive 间隔（秒）">
+                <Field label={t('KeepAlive 间隔（秒）')}>
                   <input
                     type="number"
                     min={5}
@@ -471,7 +486,7 @@ export default function ConnectionDialog({
               </>
             ) : kind === 'serial' ? (
               <>
-                <Field label="串口" wide>
+                <Field label={t('串口')} wide>
                   <div
                     className={'serial-port-picker' + (portListOpen ? ' open' : '')}
                     onBlur={(event) => {
@@ -485,7 +500,7 @@ export default function ConnectionDialog({
                     <div className="input-action serial-port-actions">
                       <div className="serial-port-control">
                         <input
-                          aria-label="串口"
+                          aria-label={t('串口')}
                           placeholder="COM3"
                           value={form.path}
                           onChange={(e) => {
@@ -497,8 +512,8 @@ export default function ConnectionDialog({
                         <button
                           className="serial-port-dropdown"
                           type="button"
-                          aria-label="显示可用串口"
-                          title="显示全部可用串口"
+                          aria-label={t('显示可用串口')}
+                          title={t('显示全部可用串口')}
                           aria-expanded={portListOpen}
                           onClick={() => {
                             setPortSearch('');
@@ -510,7 +525,7 @@ export default function ConnectionDialog({
                       </div>
                       <button
                         type="button"
-                        title="刷新串口"
+                        title={t('刷新串口')}
                         disabled={refreshing}
                         onClick={() => void refresh()}
                       >
@@ -518,7 +533,11 @@ export default function ConnectionDialog({
                       </button>
                     </div>
                     {portListOpen && (
-                      <div className="serial-port-options" role="listbox" aria-label="可用串口">
+                      <div
+                        className="serial-port-options"
+                        role="listbox"
+                        aria-label={t('可用串口')}
+                      >
                         {ports
                           .filter(
                             (port) =>
@@ -541,11 +560,11 @@ export default function ConnectionDialog({
                               }}
                             >
                               <strong>{port.path}</strong>
-                              <span>{port.friendlyName || port.manufacturer || '串口设备'}</span>
+                              <span>{port.friendlyName || port.manufacturer || t('串口设备')}</span>
                             </button>
                           ))}
                         {!ports.length && !refreshing && (
-                          <small>未发现串口，请插入设备后刷新或手动输入。</small>
+                          <small>{t('未发现串口，请插入设备后刷新或手动输入。')}</small>
                         )}
                         {ports.length > 0 &&
                           ports.every(
@@ -555,15 +574,17 @@ export default function ConnectionDialog({
                               !(port.friendlyName || port.manufacturer || '')
                                 .toLowerCase()
                                 .includes(portSearch.trim().toLowerCase()),
-                          ) && <small>没有匹配的串口</small>}
+                          ) && <small>{t('没有匹配的串口')}</small>}
                       </div>
                     )}
                   </div>
                   {!ports.length && !refreshing && (
-                    <small className="field-hint">未发现串口，可插入设备后刷新或手动输入。</small>
+                    <small className="field-hint">
+                      {t('未发现串口，可插入设备后刷新或手动输入。')}
+                    </small>
                   )}
                 </Field>
-                <Field label="波特率">
+                <Field label={t('波特率')}>
                   <div
                     className={'editable-select' + (baudRateOpen ? ' open' : '')}
                     onBlur={(event) => {
@@ -572,7 +593,7 @@ export default function ConnectionDialog({
                     }}
                   >
                     <input
-                      aria-label="波特率"
+                      aria-label={t('波特率')}
                       type="text"
                       inputMode="numeric"
                       value={form.baudRate}
@@ -586,7 +607,7 @@ export default function ConnectionDialog({
                     <button
                       type="button"
                       className="editable-select-toggle"
-                      aria-label="选择波特率"
+                      aria-label={t('选择波特率')}
                       aria-haspopup="listbox"
                       aria-expanded={baudRateOpen}
                       onClick={() => setBaudRateOpen((open) => !open)}
@@ -597,7 +618,7 @@ export default function ConnectionDialog({
                       <div
                         className="editable-select-options"
                         role="listbox"
-                        aria-label="常用波特率"
+                        aria-label={t('常用波特率')}
                       >
                         {commonBaudRates.map((baudRate) => (
                           <button
@@ -617,66 +638,66 @@ export default function ConnectionDialog({
                     )}
                   </div>
                 </Field>
-                <Field label="数据位">
+                <Field label={t('数据位')}>
                   <select value={form.dataBits} onChange={(e) => set('dataBits', e.target.value)}>
                     {[5, 6, 7, 8].map((n) => (
                       <option key={n}>{n}</option>
                     ))}
                   </select>
                 </Field>
-                <Field label="停止位">
+                <Field label={t('停止位')}>
                   <select value={form.stopBits} onChange={(e) => set('stopBits', e.target.value)}>
                     {[1, 1.5, 2].map((n) => (
                       <option key={n}>{n}</option>
                     ))}
                   </select>
                 </Field>
-                <Field label="校验位">
+                <Field label={t('校验位')}>
                   <select value={form.parity} onChange={(e) => set('parity', e.target.value)}>
-                    <option value="none">无</option>
-                    <option value="even">偶校验</option>
-                    <option value="odd">奇校验</option>
+                    <option value="none">{t('无')}</option>
+                    <option value="even">{t('偶校验')}</option>
+                    <option value="odd">{t('奇校验')}</option>
                     <option value="mark">Mark</option>
                     <option value="space">Space</option>
                   </select>
                 </Field>
-                <Field label="流控">
+                <Field label={t('流控')}>
                   <select
                     value={form.flowControl}
                     onChange={(e) => set('flowControl', e.target.value)}
                   >
-                    <option value="none">无</option>
-                    <option value="hardware">RTS/CTS 硬件流控</option>
-                    <option value="software">XON/XOFF 软件流控</option>
+                    <option value="none">{t('无')}</option>
+                    <option value="hardware">{t('RTS/CTS 硬件流控')}</option>
+                    <option value="software">{t('XON/XOFF 软件流控')}</option>
                   </select>
                 </Field>
-                <Field label="发送换行">
+                <Field label={t('发送换行')}>
                   <select value={form.newline} onChange={(e) => set('newline', e.target.value)}>
                     <option>CR</option>
                     <option>LF</option>
                     <option>CRLF</option>
                   </select>
                 </Field>
-                <Field label="字符编码">
+                <Field label={t('字符编码')}>
                   <select value={form.encoding} onChange={(e) => set('encoding', e.target.value)}>
                     <option value="utf8">UTF-8</option>
-                    <option value="gb18030">GB18030（中文）</option>
+                    <option value="gb18030">{t('GB18030（中文）')}</option>
                   </select>
                 </Field>
-                <Field label="接收时间戳">
+                <Field label={t('接收时间戳')}>
                   <select value={form.timestamp} onChange={(e) => set('timestamp', e.target.value)}>
-                    <option value="none">关闭</option>
-                    <option value="time">时间（HH:mm:ss.SSS）</option>
-                    <option value="datetime">日期和时间</option>
+                    <option value="none">{t('关闭')}</option>
+                    <option value="time">{t('时间（HH:mm:ss.SSS）')}</option>
+                    <option value="datetime">{t('日期和时间')}</option>
                   </select>
                 </Field>
-                <Field label="退格键">
+                <Field label={t('退格键')}>
                   <select
                     value={form.backspace}
                     onChange={(e) => set('backspace', e.target.value)}
-                    title="Ctrl+Backspace 或 Ctrl+Delete 临时发送另一种退格码"
+                    title={t('Ctrl+Backspace 或 Ctrl+Delete 临时发送另一种退格码')}
                   >
-                    <option value="DEL">DEL（0x7F，默认）</option>
+                    <option value="DEL">{t('DEL（0x7F，默认）')}</option>
                     <option value="BS">BS（0x08）</option>
                   </select>
                 </Field>
@@ -686,45 +707,49 @@ export default function ConnectionDialog({
                     checked={localEcho}
                     onChange={(e) => setLocalEcho(e.target.checked)}
                   />
-                  本地回显（仅用于设备不回显输入时）
+                  {t('本地回显（仅用于设备不回显输入时）')}{' '}
                 </label>
                 {localEcho && (
                   <div className="local-echo-warning wide" role="alert">
-                    设备自身已经回显时请关闭此项，否则每个输入字符会显示两次。
+                    {t('设备自身已经回显时请关闭此项，否则每个输入字符会显示两次。')}{' '}
                   </div>
                 )}
                 <details className="serial-parameter-help wide">
-                  <summary>这些串口参数是什么意思？</summary>
+                  <summary>{t('这些串口参数是什么意思？')}</summary>
                   <dl>
                     <div>
-                      <dt>波特率</dt>
-                      <dd>每秒传输的符号数，必须与设备设置一致。</dd>
+                      <dt>{t('波特率')}</dt>
+                      <dd>{t('每秒传输的符号数，必须与设备设置一致。')}</dd>
                     </div>
                     <div>
-                      <dt>数据位</dt>
-                      <dd>每个字符携带的有效数据位，绝大多数设备使用 8。</dd>
+                      <dt>{t('数据位')}</dt>
+                      <dd>{t('每个字符携带的有效数据位，绝大多数设备使用 8。')}</dd>
                     </div>
                     <div>
-                      <dt>停止位 / 校验位</dt>
-                      <dd>标记一帧结束并检查传输错误，常用设置是 1 / 无。</dd>
+                      <dt>{t('停止位 / 校验位')}</dt>
+                      <dd>{t('标记一帧结束并检查传输错误，常用设置是 1 / 无。')}</dd>
                     </div>
                     <div>
-                      <dt>流控</dt>
-                      <dd>防止收发速度不匹配；通常选无，设备要求时再选 RTS/CTS 或 XON/XOFF。</dd>
+                      <dt>{t('流控')}</dt>
+                      <dd>
+                        {t('防止收发速度不匹配；通常选无，设备要求时再选 RTS/CTS 或 XON/XOFF。')}
+                      </dd>
                     </div>
                     <div>
-                      <dt>发送换行 / 本地回显</dt>
-                      <dd>决定回车键发送 CR、LF 或 CRLF；设备不回显输入时可开启本地回显。</dd>
+                      <dt>{t('发送换行 / 本地回显')}</dt>
+                      <dd>
+                        {t('决定回车键发送 CR、LF 或 CRLF；设备不回显输入时可开启本地回显。')}
+                      </dd>
                     </div>
                   </dl>
                 </details>
               </>
             ) : (
               <>
-                <Field label="命令行类型" wide>
+                <Field label={t('命令行类型')} wide>
                   <div className="input-action">
                     <select
-                      aria-label="命令行类型"
+                      aria-label={t('命令行类型')}
                       value={form.shell}
                       onChange={(event) => {
                         set('shell', event.target.value);
@@ -742,7 +767,7 @@ export default function ConnectionDialog({
                     </select>
                     <button
                       type="button"
-                      title="重新检测本地 Shell"
+                      title={t('重新检测本地 Shell')}
                       disabled={refreshing}
                       onClick={() => void refreshShells()}
                     >
@@ -751,7 +776,7 @@ export default function ConnectionDialog({
                   </div>
                 </Field>
                 {form.shell === 'wsl' && (
-                  <Field label="WSL 发行版" wide>
+                  <Field label={t('WSL 发行版')} wide>
                     <select
                       value={form.distribution}
                       onChange={(event) => set('distribution', event.target.value)}
@@ -764,18 +789,18 @@ export default function ConnectionDialog({
                     </select>
                   </Field>
                 )}
-                <Field label="起始目录" wide>
+                <Field label={t('起始目录')} wide>
                   <div className="input-action">
                     <input
                       list="local-directory-suggestions"
-                      placeholder={form.shell === 'wsl' ? '~/projects' : '留空使用用户主目录'}
+                      placeholder={form.shell === 'wsl' ? '~/projects' : t('留空使用用户主目录')}
                       value={form.cwd}
                       onChange={(event) => set('cwd', event.target.value)}
                     />
                     {form.shell !== 'wsl' && (
                       <button
                         type="button"
-                        title="选择起始目录"
+                        title={t('选择起始目录')}
                         onClick={() =>
                           void api.pickDirectory().then((directory) => {
                             if (directory) set('cwd', directory);
@@ -787,7 +812,9 @@ export default function ConnectionDialog({
                     )}
                     <button
                       type="button"
-                      title={favoriteDirectories.includes(form.cwd) ? '取消收藏目录' : '收藏目录'}
+                      title={
+                        favoriteDirectories.includes(form.cwd) ? t('取消收藏目录') : t('收藏目录')
+                      }
                       disabled={!form.cwd.trim()}
                       onClick={() => void onToggleFavorite?.(form.cwd.trim())}
                     >
@@ -805,24 +832,24 @@ export default function ConnectionDialog({
                     )}
                   </datalist>
                 </Field>
-                <Field label="启动参数（每行一个）">
+                <Field label={t('启动参数（每行一个）')}>
                   <textarea
                     value={form.args}
-                    placeholder="例如：-NoLogo"
+                    placeholder={t('例如：-NoLogo')}
                     onChange={(event) => set('args', event.target.value)}
                   />
                 </Field>
-                <Field label="环境变量（每行 KEY=VALUE）">
+                <Field label={t('环境变量（每行 KEY=VALUE）')}>
                   <textarea
                     value={form.environment}
-                    placeholder={'例如：\nNODE_ENV=development'}
+                    placeholder={t('例如：\nNODE_ENV=development')}
                     onChange={(event) => set('environment', event.target.value)}
                   />
                 </Field>
-                <Field label="启动命令（可选）" wide>
+                <Field label={t('启动命令（可选）')} wide>
                   <textarea
                     value={form.startupCommand}
-                    placeholder="Shell 就绪后自动执行"
+                    placeholder={t('Shell 就绪后自动执行')}
                     onChange={(event) => set('startupCommand', event.target.value)}
                   />
                 </Field>
@@ -832,15 +859,15 @@ export default function ConnectionDialog({
                     checked={historyEnabled}
                     onChange={(event) => setHistoryEnabled(event.target.checked)}
                   />
-                  记录到 ShellXu 统一命令历史
+                  {t('记录到 ShellXu 统一命令历史')}{' '}
                 </label>
               </>
             )}
             {kind === 'ssh' && (
-              <Field label="字符编码">
+              <Field label={t('字符编码')}>
                 <select value={form.encoding} onChange={(e) => set('encoding', e.target.value)}>
                   <option value="utf8">UTF-8</option>
-                  <option value="gb18030">GB18030（中文）</option>
+                  <option value="gb18030">{t('GB18030（中文）')}</option>
                 </select>
               </Field>
             )}
@@ -854,13 +881,13 @@ export default function ConnectionDialog({
             <KeyRound size={14} />
             <span>
               {kind === 'local'
-                ? '本地终端以当前 Windows 用户权限运行，不会请求管理员权限。'
-                : '连接参数保存在本机，密码不会写入普通配置文件。'}
+                ? t('本地终端以当前 Windows 用户权限运行，不会请求管理员权限。')
+                : t('连接参数保存在本机，密码不会写入普通配置文件。')}
             </span>
           </div>
           <footer className="modal-footer">
             <button type="button" className="button ghost" onClick={onClose} disabled={busy}>
-              取消
+              {t('取消')}{' '}
             </button>
             <div>
               {mode !== 'quick' && mode !== 'connect' && (
@@ -870,7 +897,7 @@ export default function ConnectionDialog({
                   disabled={busy}
                   onClick={() => void submit(true, false)}
                 >
-                  仅保存
+                  {t('仅保存')}{' '}
                 </button>
               )}
               <button className="button primary" type="submit" disabled={busy}>
@@ -879,7 +906,7 @@ export default function ConnectionDialog({
                 ) : (
                   <ChevronDown size={16} className="arrow-right" />
                 )}
-                {mode === 'quick' || mode === 'connect' ? '连接' : '保存并连接'}
+                {mode === 'quick' || mode === 'connect' ? t('连接') : t('保存并连接')}
               </button>
             </div>
           </footer>

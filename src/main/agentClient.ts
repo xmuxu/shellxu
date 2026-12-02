@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import net, { type Socket } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -21,7 +22,7 @@ export class AgentPipeClient {
       discoveryText = await readFile(path.join(directory, 'agent-control', 'runtime.json'), 'utf8');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-        throw new Error('ShellXu 控制服务尚未启用或正在重启，请稍后重试。');
+        throw new Error(t('ShellXu 控制服务尚未启用或正在重启，请稍后重试。'));
       throw error;
     }
     const discovery = JSON.parse(discoveryText);
@@ -30,11 +31,14 @@ export class AgentPipeClient {
       typeof discovery.address !== 'string' ||
       typeof discovery.token !== 'string'
     )
-      throw new Error('无效的控制服务发现文件');
+      throw new Error(t('无效的控制服务发现文件'));
     const socket = net.createConnection(discovery.address);
     this.socket = socket;
     this.ready = false;
-    const connectionTimer = setTimeout(() => socket.destroy(new Error('控制服务连接超时')), 5000);
+    const connectionTimer = setTimeout(
+      () => socket.destroy(new Error(t('控制服务连接超时'))),
+      5000,
+    );
     socket.once('close', () => {
       clearTimeout(connectionTimer);
       if (this.socket === socket) {
@@ -47,7 +51,7 @@ export class AgentPipeClient {
     socket.on('data', (bytes) => {
       pending += decoder.write(bytes);
       if (Buffer.byteLength(pending) > 2 * 1024 * 1024) {
-        socket.destroy(new Error('响应过大'));
+        socket.destroy(new Error(t('响应过大')));
         return;
       }
       let end;
@@ -60,9 +64,9 @@ export class AgentPipeClient {
           if (!request) continue;
           this.waiting.delete(reply.id);
           if (reply.ok) request.resolve(reply.result);
-          else request.reject(new Error(reply.error || '请求失败'));
+          else request.reject(new Error(reply.error || t('请求失败')));
         } catch {
-          socket.destroy(new Error('控制服务响应无效'));
+          socket.destroy(new Error(t('控制服务响应无效')));
         }
       }
     });
@@ -71,7 +75,7 @@ export class AgentPipeClient {
       this.waiting.clear();
     };
     socket.on('error', fail);
-    socket.on('close', () => fail(new Error('控制服务连接已关闭')));
+    socket.on('close', () => fail(new Error(t('控制服务连接已关闭'))));
     try {
       await new Promise<void>((resolve, reject) => {
         socket.once('connect', resolve);
@@ -88,7 +92,8 @@ export class AgentPipeClient {
     }
   }
   request(method: string, params: unknown = {}, extra: Record<string, string> = {}): Promise<any> {
-    if (!this.socket || this.socket.destroyed) return Promise.reject(new Error('控制服务未连接'));
+    if (!this.socket || this.socket.destroyed)
+      return Promise.reject(new Error(t('控制服务未连接')));
     const id = ++this.serial;
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });

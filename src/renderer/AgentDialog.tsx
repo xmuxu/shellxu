@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { AgentStatus } from '../shared/agent';
@@ -51,14 +52,14 @@ export default function AgentDialog({
         className="modal agent-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="智能体控制"
+        aria-label={t('智能体控制')}
       >
         <div className="modal-header">
           <div>
             <span className="eyebrow">AGENT CONTROL</span>
-            <h2>智能体控制</h2>
+            <h2>{t('智能体控制')}</h2>
           </div>
-          <button className="icon-button" aria-label="关闭智能体控制设置" onClick={onClose}>
+          <button className="icon-button" aria-label={t('关闭智能体控制设置')} onClick={onClose}>
             <X size={18} />
           </button>
         </div>
@@ -66,8 +67,8 @@ export default function AgentDialog({
           <section className="agent-section agent-control-section">
             <div className="agent-section-heading">
               <div>
-                <h3>本机控制</h3>
-                <p>仅限本机，支持 SSH、串口和本地终端；设置自动保存。</p>
+                <h3>{t('本机控制')}</h3>
+                <p>{t('仅限本机，支持 SSH、串口和本地终端；设置自动保存。')}</p>
               </div>
               <button
                 className={'button ' + (status?.enabled ? 'danger' : 'primary')}
@@ -75,13 +76,13 @@ export default function AgentDialog({
                 onClick={() => void toggle()}
               >
                 {status?.pending
-                  ? '正在更新…'
+                  ? t('正在更新…')
                   : status?.enabled
-                    ? '关闭智能体控制'
-                    : '启用智能体控制'}
+                    ? t('关闭智能体控制')
+                    : t('启用智能体控制')}
               </button>
             </div>
-            <p className="agent-safety-note">写入需独占控制，点击“接管”可恢复手动输入。</p>
+            <p className="agent-safety-note">{t('写入需独占控制，点击“接管”可恢复手动输入。')}</p>
             {status?.error && (
               <p className="agent-inline-message" role="status">
                 {status.error}
@@ -96,10 +97,10 @@ export default function AgentDialog({
 
           <section className="agent-section">
             <div className="agent-section-heading agent-client-heading">
-              <h3>接入客户端</h3>
+              <h3>{t('接入客户端')}</h3>
               <span className="agent-count">{status?.clients.length || 0}</span>
             </div>
-            {!status?.clients.length && <p className="agent-empty">暂无客户端连接</p>}
+            {!status?.clients.length && <p className="agent-empty">{t('暂无客户端连接')}</p>}
             {status?.clients.map((client) => (
               <div className="agent-client" key={client.id}>
                 <strong>{client.name}</strong>
@@ -107,14 +108,14 @@ export default function AgentDialog({
                   {status.leases
                     .filter((lease) => lease.clientId === client.id)
                     .map((lease) => lease.sessionName)
-                    .join('、') || '未占用会话'}
+                    .join('、') || t('未占用会话')}
                 </span>
               </div>
             ))}
             {status?.leases.map((lease) => (
               <div className="agent-client" key={lease.sessionId}>
                 <span>
-                  {lease.sessionName} · 智能体控制中 · {lease.clientName}
+                  {lease.sessionName} {t('· 智能体控制中 ·')} {lease.clientName}
                 </span>
                 <button
                   className="button secondary compact"
@@ -124,7 +125,7 @@ export default function AgentDialog({
                       .catch((error) => setMessage(errorText(error)))
                   }
                 >
-                  接管
+                  {t('接管')}{' '}
                 </button>
               </div>
             ))}
@@ -133,11 +134,11 @@ export default function AgentDialog({
           <section className="agent-section">
             <div className="agent-section-heading agent-config-heading">
               <div>
-                <h3>MCP 配置</h3>
-                <p>选择格式，复制到客户端。</p>
+                <h3>{t('MCP 配置')}</h3>
+                <p>{t('选择格式，复制到客户端。')}</p>
               </div>
               <div className="agent-copy-action">
-                <div className="agent-config-formats" role="group" aria-label="配置格式选择">
+                <div className="agent-config-formats" role="group" aria-label={t('配置格式选择')}>
                   <button
                     type="button"
                     className={
@@ -182,19 +183,19 @@ export default function AgentDialog({
                           : status?.mcpConfigJson || '',
                       )
                       .then(() => {
-                        setCopyNotice('MCP 配置已复制');
+                        setCopyNotice(t('MCP 配置已复制'));
                         setCopyVersion((version) => version + 1);
                       })
                       .catch((error) => setMessage(errorText(error)))
                   }
                 >
-                  一键复制 MCP 配置
+                  {t('一键复制 MCP 配置')}{' '}
                 </button>
               </div>
             </div>
             <textarea
               readOnly
-              aria-label="MCP 配置"
+              aria-label={t('MCP 配置')}
               value={
                 configFormat === 'codex' ? status?.mcpConfig || '' : status?.mcpConfigJson || ''
               }
@@ -205,7 +206,7 @@ export default function AgentDialog({
         </div>
         <footer className="modal-footer">
           <button className="button secondary" onClick={onClose}>
-            关闭
+            {t('关闭')}{' '}
           </button>
         </footer>
       </section>

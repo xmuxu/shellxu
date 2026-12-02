@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -73,15 +74,17 @@ export class WindowsHistoryProtector implements HistoryProtector {
       let output = '';
       child.stdout.setEncoding('utf8').on('data', (chunk) => (output += chunk));
       child.stderr.resume();
-      child.on('error', () => reject(new Error('无法启动 Windows 数据保护服务')));
+      child.on('error', () => reject(new Error(t('无法启动 Windows 数据保护服务'))));
       child.on('close', (code) => {
         if (code !== 0)
-          return reject(new Error(`加密数据${operation === 'load' ? '读取' : '保存'}失败`));
+          return reject(
+            new Error(t('加密数据{0}失败', operation === 'load' ? t('读取') : t('保存'))),
+          );
         try {
           const result = JSON.parse(output.replace(/^\uFEFF/, '')) as string | null;
           resolve(result ? Buffer.from(result, 'base64').toString('utf8') : undefined);
         } catch {
-          reject(new Error('命令历史加密服务返回无效结果'));
+          reject(new Error(t('命令历史加密服务返回无效结果')));
         }
       });
       child.stdin.end(

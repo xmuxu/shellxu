@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -33,7 +34,7 @@ export class ConfigStore {
       this.data = schema.parse(saved);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
-        throw new Error('配置文件无法读取，请先备份并检查：' + this.file);
+        throw new Error(t('配置文件无法读取，请先备份并检查：') + this.file);
       this.data = schema.parse({ version: 1, profiles: [], settings: {}, knownHosts: {} });
     }
     return this.snapshot();

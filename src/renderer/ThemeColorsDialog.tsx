@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { useEffect, useState, type CSSProperties } from 'react';
 import { Plus, RotateCcw, X } from 'lucide-react';
 import type { ThemeId, TerminalColorKey, InterfaceColorKey } from '../shared/themes';
@@ -91,7 +92,7 @@ function ColorRow({
     <div className="theme-color-row">
       <span>{name}</span>
       <input
-        aria-label={`${name}颜色`}
+        aria-label={t('{0}颜色', name)}
         type="color"
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -126,8 +127,8 @@ function ColorRow({
       <button
         type="button"
         className="icon-button"
-        aria-label={`重置${name}`}
-        title="恢复默认颜色"
+        aria-label={t('重置{0}', name)}
+        title={t('恢复默认颜色')}
         onClick={() => {
           sync();
           onReset();
@@ -137,9 +138,9 @@ function ColorRow({
       </button>
       <span
         className="color-contrast-note"
-        title={`与背景对比度 ${contrastRatio(value, background).toFixed(1)}:1`}
+        title={t('与背景对比度 {0}:1', contrastRatio(value, background).toFixed(1))}
       >
-        {low ? '对比偏低' : ''}
+        {low ? t('对比偏低') : ''}
       </span>
     </div>
   );
@@ -168,6 +169,7 @@ export default function ThemeColorsDialog({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const current = resolveAppearance(value);
+  const cursorSample = t('光标');
   const defaults = defaultAppearance(value, value.terminalTheme);
   const options = themeOptions(value);
   const validName = (name: string, exclude?: ThemeId) =>
@@ -199,7 +201,7 @@ export default function ThemeColorsDialog({
     return (
       <ColorRow
         key={`${value.terminalTheme}:${key}`}
-        name={names[key]}
+        name={t(names[key])}
         value={palette[key]}
         background={background}
         minimum={group === 'ui' ? 4.5 : 3}
@@ -218,16 +220,16 @@ export default function ThemeColorsDialog({
         className="modal theme-colors-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="自定义颜色"
+        aria-label={t('自定义颜色')}
         style={defaults.variables as CSSProperties}
         onSubmit={(event) => {
           event.preventDefault();
           if (creating) {
-            setError('请先完成或取消新建主题');
+            setError(t('请先完成或取消新建主题'));
             return;
           }
           if (current.custom && !validName(current.custom.name, current.custom.id)) {
-            setError('主题名称不能为空或与其他主题重复');
+            setError(t('主题名称不能为空或与其他主题重复'));
             return;
           }
           setBusy(true);
@@ -241,12 +243,12 @@ export default function ThemeColorsDialog({
         <header className="modal-header">
           <div>
             <div className="eyebrow">THEME COLORS</div>
-            <h2>自定义颜色</h2>
+            <h2>{t('自定义颜色')}</h2>
           </div>
           <button
             type="button"
             className="icon-button"
-            aria-label="关闭自定义颜色"
+            aria-label={t('关闭自定义颜色')}
             onClick={onClose}
             disabled={busy}
           >
@@ -256,9 +258,9 @@ export default function ThemeColorsDialog({
         <div className="theme-colors-body">
           <div className="theme-color-toolbar">
             <label>
-              主题
+              {t('主题')}{' '}
               <select
-                aria-label="调色主题"
+                aria-label={t('调色主题')}
                 value={value.terminalTheme}
                 onChange={(event) => {
                   setValue((previous) => ({
@@ -272,7 +274,7 @@ export default function ThemeColorsDialog({
                 {options.map((option) => (
                   <option key={option.id} value={option.id}>
                     {option.name}
-                    {option.custom ? '（自定义）' : option.modified ? '（已自定义）' : ''}
+                    {option.custom ? t('（自定义）') : option.modified ? t('（已自定义）') : ''}
                   </option>
                 ))}
               </select>
@@ -289,24 +291,24 @@ export default function ThemeColorsDialog({
               }}
             >
               <Plus size={15} />
-              新增主题
+              {t('新增主题')}{' '}
             </button>
           </div>
           {creating && (
             <div className="theme-create">
               <label>
-                主题名称
+                {t('主题名称')}{' '}
                 <input
-                  aria-label="新主题名称"
+                  aria-label={t('新主题名称')}
                   maxLength={40}
                   value={newName}
                   onChange={(event) => setNewName(event.target.value)}
                 />
               </label>
               <label>
-                基于主题
+                {t('基于主题')}{' '}
                 <select
-                  aria-label="基础主题"
+                  aria-label={t('基础主题')}
                   value={source}
                   onChange={(event) => setSource(event.target.value as ThemeId)}
                 >
@@ -322,7 +324,7 @@ export default function ThemeColorsDialog({
                 className="button secondary"
                 onClick={() => {
                   if (!validName(newName)) {
-                    setError('请输入不重复的主题名称，最多40字');
+                    setError(t('请输入不重复的主题名称，最多40字'));
                     return;
                   }
                   const origin = resolveAppearance(value, source);
@@ -343,7 +345,7 @@ export default function ThemeColorsDialog({
                   setError('');
                 }}
               >
-                创建主题
+                {t('创建主题')}{' '}
               </button>
               <button
                 type="button"
@@ -353,16 +355,16 @@ export default function ThemeColorsDialog({
                   setError('');
                 }}
               >
-                取消新建
+                {t('取消新建')}{' '}
               </button>
             </div>
           )}
           {current.custom && (
             <div className="theme-custom-meta">
               <label>
-                名称
+                {t('名称')}{' '}
                 <input
-                  aria-label="自定义主题名称"
+                  aria-label={t('自定义主题名称')}
                   required
                   maxLength={40}
                   value={current.custom.name}
@@ -377,13 +379,16 @@ export default function ThemeColorsDialog({
                   }}
                 />
               </label>
-              <span>基础：{options.find((option) => option.id === current.base)?.name}</span>
+              <span>
+                {t('基础：')}
+                {options.find((option) => option.id === current.base)?.name}
+              </span>
               <button type="button" className="button secondary" onClick={() => setDeleting(true)}>
-                删除主题
+                {t('删除主题')}{' '}
               </button>
               {deleting && (
                 <>
-                  <span>确定删除？</span>
+                  <span>{t('确定删除？')}</span>
                   <button
                     type="button"
                     className="button secondary"
@@ -398,33 +403,33 @@ export default function ThemeColorsDialog({
                       setDeleting(false);
                     }}
                   >
-                    确认删除
+                    {t('确认删除')}{' '}
                   </button>
                   <button
                     type="button"
                     className="button secondary"
                     onClick={() => setDeleting(false)}
                   >
-                    保留
+                    {t('保留')}{' '}
                   </button>
                 </>
               )}
             </div>
           )}
           <p className="theme-color-help">
-            修改仅作用于当前主题。保存后应用；程序真彩色和关键词高亮仍按各自设置显示。
+            {t('修改仅作用于当前主题。保存后应用；程序真彩色和关键词高亮仍按各自设置显示。')}{' '}
           </p>
           <div className="theme-color-layout">
             <div className="theme-color-controls">
-              <h3>终端文字</h3>
+              <h3>{t('终端文字')}</h3>
               {current.custom && row('terminal', 'background')}
               {normal.map((key) => row('terminal', key))}
               <details>
-                <summary>亮色文字</summary>
+                <summary>{t('亮色文字')}</summary>
                 {bright.map((key) => row('terminal', key))}
               </details>
               <details>
-                <summary>选区与光标</summary>
+                <summary>{t('选区与光标')}</summary>
                 {(
                   [
                     'selectionBackground',
@@ -435,14 +440,14 @@ export default function ThemeColorsDialog({
                 ).map((key) => row('terminal', key))}
               </details>
               <details>
-                <summary>界面文字</summary>
+                <summary>{t('界面文字')}</summary>
                 {(
                   ['text', 'muted', 'menu', 'accent', 'error', 'buttonText'] as InterfaceColorKey[]
                 ).map((key) => row('ui', key))}
               </details>
             </div>
             <aside className="theme-preview">
-              <h3>即时预览</h3>
+              <h3>{t('即时预览')}</h3>
               <div
                 className="theme-terminal-preview"
                 style={{
@@ -450,12 +455,12 @@ export default function ThemeColorsDialog({
                   color: current.terminal.foreground,
                 }}
               >
-                <div>ShellXu · 中文与 English</div>
+                <div>{t('ShellXu · 中文与 English')}</div>
                 <div>user@device:~$ ls</div>
                 <div className="theme-ansi-preview">
                   {normal.slice(1).map((key) => (
                     <span key={key} style={{ color: current.terminal[key] }}>
-                      {names[key]} Text
+                      {t(names[key])}
                     </span>
                   ))}
                 </div>
@@ -466,7 +471,7 @@ export default function ThemeColorsDialog({
                     width: 'fit-content',
                   }}
                 >
-                  选中的文字
+                  {t('选中的文字')}{' '}
                 </div>
                 <span
                   style={{
@@ -474,9 +479,9 @@ export default function ThemeColorsDialog({
                     color: current.terminal.cursorAccent,
                   }}
                 >
-                  光
+                  {cursorSample[0]}
                 </span>
-                标
+                {cursorSample.slice(1)}
               </div>
               <div
                 className="theme-ui-preview"
@@ -486,19 +491,19 @@ export default function ThemeColorsDialog({
                   borderColor: current.ui.border,
                 }}
               >
-                <div style={{ color: current.ui.menu }}>会话　编辑　视图　工具</div>
-                <p>界面主要文字</p>
-                <p style={{ color: current.ui.muted }}>提示文字与说明</p>
-                <p style={{ color: current.ui.error }}>错误提示示例</p>
-                <span style={{ color: current.ui.accent }}>强调文字</span>
+                <div style={{ color: current.ui.menu }}>{t('会话 编辑 视图 工具')}</div>
+                <p>{t('界面主要文字')}</p>
+                <p style={{ color: current.ui.muted }}>{t('提示文字与说明')}</p>
+                <p style={{ color: current.ui.error }}>{t('错误提示示例')}</p>
+                <span style={{ color: current.ui.accent }}>{t('强调文字')}</span>
                 <span
                   className="theme-preview-button"
                   style={{ background: current.ui.accent, color: current.ui.buttonText }}
                 >
-                  保存设置
+                  {t('保存设置')}{' '}
                 </span>
               </div>
-              <p className="theme-color-help">对比偏低时仍可保存。重置不会影响其他主题。</p>
+              <p className="theme-color-help">{t('对比偏低时仍可保存。重置不会影响其他主题。')}</p>
             </aside>
           </div>
           {error && (
@@ -517,14 +522,14 @@ export default function ThemeColorsDialog({
             }
           >
             <RotateCcw size={15} />
-            重置当前主题
+            {t('重置当前主题')}{' '}
           </button>
           <div className="theme-color-actions">
             <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
-              取消
+              {t('取消')}{' '}
             </button>
             <button type="submit" className="button primary" disabled={busy}>
-              {busy ? '正在保存…' : '保存并应用'}
+              {busy ? t('正在保存…') : t('保存并应用')}
             </button>
           </div>
         </footer>

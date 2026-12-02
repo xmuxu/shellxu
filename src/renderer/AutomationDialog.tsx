@@ -1,3 +1,4 @@
+import { t } from '../shared/uiLanguage';
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { FileUp, Play, Plus, Save, X } from 'lucide-react';
 import type {
@@ -87,14 +88,14 @@ export default function AutomationDialog({
     [sessions],
   );
   const [scripts, setScripts] = useState<AutomationScriptInfo[]>([]);
-  const [name, setName] = useState('测试脚本');
+  const [name, setName] = useState(t('测试脚本'));
   const [loadedName, setLoadedName] = useState('');
   const [language, setLanguage] = useState<AutomationScriptLanguage>('powershell');
   const { label, extension } = automationScriptTypes[language];
   const [pythonRuntime, setPythonRuntime] = useState<AutomationPythonRuntime>();
   const [pythonError, setPythonError] = useState('');
   const [pythonProbe, setPythonProbe] = useState(0);
-  const [content, setContent] = useState(starterScript);
+  const [content, setContent] = useState(() => t(starterScript));
   const [savedContent, setSavedContent] = useState('');
   const [targetId, setTargetId] = useState(
     eligible.some((session) => session.id === activeSessionId)
@@ -308,8 +309,8 @@ export default function AutomationDialog({
         setLoadedName(result.name);
         setScripts(await api.automationListScripts());
         await onLastScriptChange(scriptKey({ name: result.name, language }));
-        setMessage('脚本已保存');
-      } else if (await saveCurrentScript()) setMessage('脚本已保存');
+        setMessage(t('脚本已保存'));
+      } else if (await saveCurrentScript()) setMessage(t('脚本已保存'));
     } catch (error) {
       setMessage(errorText(error));
     } finally {
@@ -346,7 +347,7 @@ export default function AutomationDialog({
         setSavedContent(imported.content);
         setScripts(await api.automationListScripts());
         await onLastScriptChange(scriptKey(imported));
-        setMessage('已打开脚本，保存时更新源文件');
+        setMessage(t('已打开脚本，保存时更新源文件'));
       }
     } catch (error) {
       setMessage(errorText(error));
@@ -355,9 +356,9 @@ export default function AutomationDialog({
     }
   };
   const newScript = () => {
-    setName('新建脚本');
+    setName(t('新建脚本'));
     setLoadedName('');
-    setContent(templates[language]);
+    setContent(t(templates[language]));
     setMessage('');
   };
   const runScript = async () => {
@@ -407,20 +408,20 @@ export default function AutomationDialog({
         className="modal automation-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="自动化脚本"
+        aria-label={t('自动化脚本')}
       >
         <header className="modal-header">
           <div>
             <div className="eyebrow">AUTOMATION</div>
-            <h2>自动化脚本</h2>
+            <h2>{t('自动化脚本')}</h2>
           </div>
-          <button className="icon-button" aria-label="关闭自动化脚本" onClick={close}>
+          <button className="icon-button" aria-label={t('关闭自动化脚本')} onClick={close}>
             <X size={17} />
           </button>
         </header>
         <div className="automation-toolbar">
           <select
-            aria-label="脚本列表"
+            aria-label={t('脚本列表')}
             value={selectedScriptKey}
             disabled={disabled}
             onChange={(event) => {
@@ -428,7 +429,7 @@ export default function AutomationDialog({
               else newScript();
             }}
           >
-            <option value="">新脚本（未保存）</option>
+            <option value="">{t('新脚本（未保存）')}</option>
             {scriptOptions.map((script) => (
               <option key={scriptKey(script)} value={scriptKey(script)}>
                 {script.name}
@@ -438,14 +439,14 @@ export default function AutomationDialog({
             ))}
           </select>
           <button className="button secondary compact" disabled={disabled} onClick={newScript}>
-            <Plus size={14} /> 新建
+            <Plus size={14} /> {t('新建')}{' '}
           </button>
           <button
             className="button secondary compact"
             disabled={disabled}
             onClick={() => void importScript()}
           >
-            <FileUp size={14} /> 导入
+            <FileUp size={14} /> {t('导入')}{' '}
           </button>
           <button
             className="button secondary compact"
@@ -453,7 +454,7 @@ export default function AutomationDialog({
             onClick={() => void save()}
           >
             <Save size={14} />
-            {loadedName && loadedName === name ? '保存' : '另存为'}
+            {loadedName && loadedName === name ? t('保存') : t('另存为')}
           </button>
           {loadedName && name === loadedName && (
             <button
@@ -461,28 +462,28 @@ export default function AutomationDialog({
               disabled={disabled}
               onClick={() => void save(true)}
             >
-              另存为
+              {t('另存为')}{' '}
             </button>
           )}
         </div>
         <div className="automation-name-row">
-          <label htmlFor="automation-script-language">语言</label>
+          <label htmlFor="automation-script-language">{t('语言')}</label>
           <select
             id="automation-script-language"
             value={language}
             disabled={disabled || Boolean(loadedName)}
             onChange={(event) => {
               const next = event.target.value as AutomationScriptLanguage;
-              if (content === templates[language]) setContent(templates[next]);
+              if (content === t(templates[language])) setContent(t(templates[next]));
               setLanguage(next);
             }}
           >
             <option value="powershell">PowerShell</option>
             <option value="python">Python</option>
           </select>
-          <label>脚本名称</label>
+          <label>{t('脚本名称')}</label>
           <input
-            aria-label="脚本名称"
+            aria-label={t('脚本名称')}
             value={name}
             disabled={disabled}
             onChange={(event) => setName(event.target.value)}
@@ -498,27 +499,27 @@ export default function AutomationDialog({
             >
               {pythonRuntime
                 ? `Python ${pythonRuntime.version} · ${pythonRuntime.executable}`
-                : pythonError || '正在检测本机 Python…'}
+                : pythonError || t('正在检测本机 Python…')}
             </span>
             <button
               className="button secondary compact"
               disabled={disabled}
               onClick={() => void selectPython()}
             >
-              选择解释器…
+              {t('选择解释器…')}{' '}
             </button>
             <button
               className="button secondary compact"
               disabled={disabled}
               onClick={() => void selectPython(true)}
             >
-              {pythonExecutable ? '恢复自动检测' : '重新检测'}
+              {pythonExecutable ? t('恢复自动检测') : t('重新检测')}
             </button>
           </div>
         )}
         <textarea
           className="automation-editor"
-          aria-label={`${label} 脚本内容`}
+          aria-label={t('{0} 脚本内容', label)}
           spellCheck={false}
           value={content}
           disabled={disabled}
@@ -526,14 +527,14 @@ export default function AutomationDialog({
         />
         <div className="automation-run-row">
           <label>
-            目标会话
+            {t('目标会话')}{' '}
             <select
-              aria-label="自动化脚本目标会话"
+              aria-label={t('自动化脚本目标会话')}
               value={targetId}
               disabled={disabled}
               onChange={(event) => setTargetId(event.target.value)}
             >
-              {!eligible.length && <option value="">无已连接的 SSH/串口会话</option>}
+              {!eligible.length && <option value="">{t('无已连接的 SSH/串口会话')}</option>}
               {eligible.map((session) => (
                 <option
                   key={session.id}
@@ -552,9 +553,9 @@ export default function AutomationDialog({
             </select>
           </label>
           <label>
-            最小命令间隔（毫秒）
+            {t('最小命令间隔（毫秒）')}{' '}
             <input
-              aria-label="最小命令间隔（毫秒）"
+              aria-label={t('最小命令间隔（毫秒）')}
               type="number"
               min={0}
               max={60000}
@@ -587,17 +588,20 @@ export default function AutomationDialog({
             aria-describedby={needsSave ? 'automation-save-hint' : undefined}
             onClick={() => void runScript()}
           >
-            <Play size={14} /> 运行
+            <Play size={14} /> {t('运行')}{' '}
           </button>
         </div>
         {needsSave && !busy && (
           <div className="automation-save-hint" id="automation-save-hint">
-            请先保存脚本，再运行
+            {t('请先保存脚本，再运行')}{' '}
           </div>
         )}
         {runs.length > 0 && (
-          <div className="automation-active-runs" aria-label="后台运行脚本列表">
-            <strong>后台运行中（{runs.length}）</strong>
+          <div className="automation-active-runs" aria-label={t('后台运行脚本列表')}>
+            <strong>
+              {t('后台运行中（')}
+              {runs.length}）
+            </strong>
             {runs.map((run) => (
               <div
                 className={
@@ -621,15 +625,15 @@ export default function AutomationDialog({
                       void api.openPath(run.logPath).catch((error) => setMessage(errorText(error)))
                     }
                   >
-                    记录
+                    {t('记录')}{' '}
                   </button>
                 )}
                 <button
                   className="automation-run-stop"
-                  aria-label={`停止 ${run.sessionName} 的自动化脚本`}
+                  aria-label={t('停止 {0} 的自动化脚本', run.sessionName)}
                   onClick={() => void stopScript(run.runId)}
                 >
-                  停止
+                  {t('停止')}{' '}
                 </button>
               </div>
             ))}
@@ -638,30 +642,31 @@ export default function AutomationDialog({
         <div className="automation-help">
           {language === 'python' ? (
             <>
-              <code>SendCommand("命令")</code> 发送；等待用 <code>time.sleep(秒)</code>
+              <code>{t('SendCommand("命令")')}</code> {t('发送；等待用')}{' '}
+              <code>{t('time.sleep(秒)')}</code>
             </>
           ) : (
             <>
-              <code>SendCommand "命令"</code> 发送；等待用{' '}
-              <code>Start-Sleep -Milliseconds 毫秒</code>
+              <code>{t('SendCommand "命令"')}</code> {t('发送；等待用')}{' '}
+              <code>{t('Start-Sleep -Milliseconds 毫秒')}</code>
             </>
           )}
-          。最小间隔设为 0 时由脚本控制。
+          {t('。最小间隔设为 0 时由脚本控制。')}{' '}
         </div>
         <div className="automation-output-heading">
-          <strong>运行输出</strong>
-          <label className="checkbox" title="勾选后保存下一次运行的脚本打印与错误输出">
+          <strong>{t('运行输出')}</strong>
+          <label className="checkbox" title={t('勾选后保存下一次运行的脚本打印与错误输出')}>
             <input
               type="checkbox"
               checked={saveOutput}
               disabled={disabled}
               onChange={(event) => void changeSaveOutput(event.target.checked)}
             />
-            保存运行输出
+            {t('保存运行输出')}{' '}
           </label>
           {outputState.runs.length > 0 && (
             <select
-              aria-label="查看脚本运行输出"
+              aria-label={t('查看脚本运行输出')}
               value={outputState.selectedId}
               onChange={(event) => selectOutput(event.target.value)}
             >
@@ -669,9 +674,12 @@ export default function AutomationDialog({
                 <option key={run.runId} value={run.runId}>
                   {sessionLabels[run.sessionId] || run.sessionName} · {run.scriptName}（
                   {
-                    { running: '运行中', completed: '已完成', stopped: '已停止', failed: '失败' }[
-                      run.status
-                    ]
+                    {
+                      running: t('运行中'),
+                      completed: t('已完成'),
+                      stopped: t('已停止'),
+                      failed: t('失败'),
+                    }[run.status]
                   }
                   ）
                 </option>
@@ -679,18 +687,20 @@ export default function AutomationDialog({
             </select>
           )}
         </div>
-        <pre ref={outputElement} className="automation-output" aria-label="自动化脚本运行输出">
-          {selectedRun?.output || '这里只显示所选脚本的打印和错误输出。'}
+        <pre ref={outputElement} className="automation-output" aria-label={t('自动化脚本运行输出')}>
+          {selectedRun?.output || t('这里只显示所选脚本的打印和错误输出。')}
         </pre>
         {(message || selectedRun?.message || runs.length > 0) && (
           <div className="automation-message" role="status">
-            {message || selectedRun?.message || `当前有 ${runs.length} 个会话的脚本在后台运行。`}
+            {message ||
+              selectedRun?.message ||
+              t('当前有 {0} 个会话的脚本在后台运行。', runs.length)}
           </div>
         )}
         <footer className="modal-footer">
-          <span className="automation-storage-note">导入的脚本保存到原文件</span>
+          <span className="automation-storage-note">{t('导入的脚本保存到原文件')}</span>
           <button className="button secondary compact" onClick={close}>
-            {runs.length ? '后台运行' : '关闭'}
+            {runs.length ? t('后台运行') : t('关闭')}
           </button>
         </footer>
       </section>

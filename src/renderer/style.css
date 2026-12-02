@@ -548,7 +548,8 @@ h2 {
   top: 0;
   left: 0;
   right: 0;
-  height: 112px;
+  height: max-content;
+  min-height: 112px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3167,6 +3168,9 @@ kbd {
 }
 .app-shell .sidebar.auto-collapsed > .sidebar-collapsed-label {
   letter-spacing: 5px;
+}
+.app-shell .sidebar.auto-collapsed > .sidebar-collapsed-label:lang(en) {
+  letter-spacing: 1px;
 }
 .app-shell .terminal-mount {
   letter-spacing: normal;

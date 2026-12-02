@@ -34,7 +34,7 @@ async function launch(directory?: string, development = false) {
   });
   try {
     await expect(
-      page.locator('.app-header').getByRole('button', { name: '新建连接', exact: true }),
+      page.locator('.app-header').getByRole('button', { name: /^(新建连接|New Connection)$/ }),
     ).toBeVisible({ timeout: 15000 });
   } catch (error) {
     await app.close();
@@ -48,6 +48,71 @@ async function safeClose(app: ElectronApplication) {
   });
   await app.close();
 }
+
+test('界面语言即时切换，英文布局和重启记忆正常', async () => {
+  const initial = await launch();
+  try {
+    const { page, app, data } = initial;
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(950, 650));
+    await page.getByRole('button', { name: /^(展开会话管理|Show sessions|Expand session manager)$/ }).click();
+    await page.getByRole('button', { name: /^(偏好设置|Preferences)$/ }).click();
+    const language = page.getByLabel(/^(界面语言|Interface language)$/);
+    await expect(language).toHaveValue('system');
+    await language.selectOption('en');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page.getByRole('heading', { name: 'Preferences' })).toBeVisible();
+    await expect.poll(async () => {
+      const config = JSON.parse(await readFile(path.join(data, 'config.json'), 'utf8'));
+      return config.settings.uiLanguage;
+    }).toBe('en');
+    await page.getByRole('button', { name: 'Close preferences' }).click();
+
+    await page.mouse.move(600, 300);
+    const sidebarLabel = page.getByRole('button', { name: 'Expand session manager' });
+    await expect(sidebarLabel).toHaveText('Session Manager');
+    expect(await sidebarLabel.evaluate((button) => {
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const text = range.getBoundingClientRect();
+      const label = button.getBoundingClientRect();
+      return text.height > 0 && text.top >= label.top && text.bottom <= label.bottom;
+    })).toBe(true);
+
+    await page.locator('.app-header').getByRole('button', { name: 'New Connection', exact: true }).click();
+    const connection = page.getByRole('dialog');
+    await expect(connection.getByLabel('Host address')).toBeVisible();
+    expect(await connection.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await connection.getByLabel('Host address').fill('localhost');
+    await connection.getByLabel('Username').fill('tester');
+    await connection.getByLabel('Authentication').selectOption('key');
+    await connection.getByRole('button', { name: 'Save and Connect' }).click();
+    await expect(connection.getByText('Select a private key file', { exact: true })).toBeVisible();
+    await connection.getByRole('button', { name: 'Close dialog' }).click();
+
+    await page.locator('.app-menu-bar').getByRole('button', { name: 'Tools', exact: true }).click();
+    await page.locator('.app-menu-dropdown').getByRole('button', { name: 'Logging', exact: true }).click();
+    const logging = page.getByRole('dialog', { name: 'Log Settings' });
+    await expect(logging.getByLabel('Save Session Logs')).toBeVisible();
+    await expect(logging.getByLabel('Start a new log at midnight')).toBeVisible();
+    expect(await logging.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  } finally {
+    await safeClose(initial.app);
+  }
+
+  const reloaded = await launch(initial.data);
+  try {
+    await expect(reloaded.page.locator('html')).toHaveAttribute('lang', 'en');
+    await reloaded.page.getByRole('button', { name: /^(Show sessions|Expand session manager)$/ }).click();
+    await reloaded.page.getByRole('button', { name: 'Preferences' }).click();
+    const language = reloaded.page.getByLabel(/^(界面语言|Interface language)$/);
+    await expect(language).toHaveValue('en');
+    await language.selectOption('zh-CN');
+    await expect(reloaded.page.getByRole('heading', { name: '偏好设置' })).toBeVisible();
+    await expect(reloaded.page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+  } finally {
+    await safeClose(reloaded.app);
+  }
+});
 
 test('保存日志默认关闭且不生成文件，每日零点新建选项默认开启', async () => {
   const server = await startSshServer();
