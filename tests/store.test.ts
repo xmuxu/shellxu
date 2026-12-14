@@ -95,7 +95,9 @@ test('导入配置合并会话、替换偏好并剥离未加密凭据', async ()
   const local = snapshot.profiles.find((profile) => profile.kind === 'local');
   assert.deepEqual(local?.kind === 'local' ? local.environment : {}, {});
   assert.equal(snapshot.settings.terminalTheme, 'oneMonokai');
-  assert.equal(snapshot.settings.quickCommands[0].command, 'status');
+  const quickButton = snapshot.settings.quickCommands[0];
+  assert.notEqual(quickButton.action, 'script');
+  assert.equal(quickButton.action !== 'script' && quickButton.command, 'status');
   const saved = await readFile(store.file, 'utf8');
   assert.ok(!saved.includes('do-not-save'));
 });

@@ -691,6 +691,69 @@ test('Ctrl+Tab 切换会话，并可独立显示命令窗口和快捷命令栏',
     await server.close();
   }
 });
+test('快捷按钮导入并运行脚本，切换标签后仍发送到启动时的会话', async () => {
+  const first = await startSshServer();
+  const second = await startSshServer();
+  const { app, page, data } = await launch();
+  try {
+    const source = path.join(data, 'Quick check.ps1');
+    await writeFile(source, 'SendCommand "old-script"');
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, source);
+    for (const [name, port] of [
+      ['脚本目标', first.port],
+      ['另一个会话', second.port],
+    ] as const) {
+      await page
+        .locator('.app-header')
+        .getByRole('button', { name: '新建连接', exact: true })
+        .click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('会话名称', { exact: true }).fill(name);
+      await dialog.getByLabel('主机地址').fill('127.0.0.1');
+      await dialog.getByLabel('端口', { exact: true }).fill(String(port));
+      await dialog.getByLabel('用户名').fill('test');
+      await dialog.getByLabel('密码', { exact: true }).fill('test-secret');
+      await dialog.getByRole('button', { name: '保存并连接', exact: true }).click();
+      await expect(page.locator('.connection-badge')).toHaveText('已连接');
+    }
+    const tab = (name: string) => page.locator('.tab-label').getByText(name, { exact: true });
+    await tab('脚本目标').click();
+    await page.getByRole('button', { name: '新建快捷命令', exact: true }).click();
+    const form = page.getByRole('dialog');
+    await form.getByLabel('按钮名称').fill('快捷巡检');
+    await form.getByRole('button', { name: '运行脚本', exact: true }).click();
+    await form.getByRole('button', { name: '导入…', exact: true }).click();
+    await expect(form.getByLabel('脚本', { exact: true })).toHaveValue('powershell:Quick check');
+    await form.getByRole('button', { name: '保存快捷按钮', exact: true }).click();
+    const button = page.getByRole('button', { name: '快捷巡检', exact: true });
+    await writeFile(source, 'Start-Sleep -Milliseconds 900; SendCommand "quick-script-new"');
+    await button.click();
+    await tab('另一个会话').click();
+    await expect.poll(() => first.received.join('')).toContain('quick-script-new');
+    await expect(page.locator('.toast')).toHaveText('脚本运行完成');
+    expect(second.received.join('')).not.toContain('quick-script-new');
+    expect(first.received.join('')).not.toContain('old-script');
+    await rename(source, source + '.missing');
+    await expect(page.locator('.automation-running-chip')).toHaveCount(0);
+    await button.click();
+    await expect(
+      page.getByText('脚本文件已移走、删除或暂时无法访问', { exact: true }),
+    ).toBeVisible();
+    const config = JSON.parse(await readFile(path.join(data, 'config.json'), 'utf8'));
+    expect(config.settings.quickCommands[0]).toMatchObject({
+      action: 'script',
+      script: { name: 'Quick check', language: 'powershell' },
+    });
+  } finally {
+    await safeClose(app);
+    await first.close();
+    await second.close();
+  }
+});
+
 test('偏好设置主题预览相邻，关键词高亮与壁纸默认折叠', async () => {
   const { app, page } = await launch();
   try {

@@ -2417,6 +2417,49 @@ kbd {
 .quick-command-body .form-error {
   margin: 0;
 }
+.quick-command-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.quick-action-field {
+  display: grid;
+  gap: 6px;
+}
+.quick-action-picker {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  background: var(--ui-input);
+}
+.quick-action-picker button {
+  flex: 1;
+  min-height: 32px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.quick-action-picker button[aria-pressed='true'] {
+  background: var(--ui-raised);
+  border-color: var(--ui-accent);
+}
+.quick-script-picker {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.quick-script-picker > label {
+  flex: 1;
+  min-width: 0;
+}
+.quick-command-send svg {
+  margin-right: 4px;
+  vertical-align: -2px;
+}
 .quick-command-dialog .modal-footer {
   margin: 0;
 }

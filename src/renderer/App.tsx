@@ -44,13 +44,14 @@ import {
 import type {
   CommandHistoryEntry,
   AutomationRunStatus,
+  AutomationScriptInfo,
   Profile,
   QuickCommand,
   SessionView,
   SplitLayoutNode,
   Settings,
 } from '../shared/model';
-import { defaults, stateLabels } from '../shared/model';
+import { automationScriptTypes, defaults, stateLabels } from '../shared/model';
 import { api, errorText } from './api';
 import {
   resolveAppearance,
@@ -248,6 +249,7 @@ export default function App() {
   const [automationFocusRunId, setAutomationFocusRunId] = useState<string>();
   const [agentOpen, setAgentOpen] = useState(false);
   const [automationRuns, setAutomationRuns] = useState<AutomationRunStatus[]>([]);
+  const quickScriptRuns = useRef(new Set<string>());
   const [historyEntries, setHistoryEntries] = useState<CommandHistoryEntry[]>();
   const [deleteTarget, setDeleteTarget] = useState<Profile>();
   const [closeTarget, setCloseTarget] = useState<Tab>();
@@ -309,6 +311,7 @@ export default function App() {
         );
       } else if (event.type === 'finished') {
         setAutomationRuns((current) => current.filter((run) => run.runId !== event.runId));
+        if (quickScriptRuns.current.delete(event.runId)) notify(event.message);
       }
     });
     return () => {
@@ -1155,6 +1158,27 @@ export default function App() {
     else index = history.length;
     commandHistoryIndex.current[sessionId] = index;
     return index === history.length ? commandHistoryDraft.current[sessionId] || '' : history[index];
+  };
+  const runQuickButton = async (button: QuickCommand) => {
+    if (button.action !== 'script') return sendCommand(button.command, button.sendEnter);
+    const target = active;
+    if (target?.state !== 'connected') {
+      notify(t('请先连接当前会话'));
+      return;
+    }
+    const existing = automationRuns.find((item) => item.sessionId === target.id);
+    if (existing) {
+      setAutomationFocusRunId(existing.runId);
+      setAutomationOpen(true);
+      return;
+    }
+    const runId = await api.automationRunScript(
+      button.script.name,
+      button.script.language,
+      target.id,
+      settings.automationCommandIntervalMs,
+    );
+    quickScriptRuns.current.add(runId);
   };
   const sendCommand = async (
     command: string,
@@ -2447,9 +2471,14 @@ export default function App() {
                         >
                           <button
                             className="quick-command-send"
-                            title={command.command}
-                            onClick={() => run(sendCommand(command.command, command.sendEnter))}
+                            title={
+                              command.action === 'script'
+                                ? t('运行脚本：{0}', quickScriptLabel(command.script))
+                                : command.command
+                            }
+                            onClick={() => run(runQuickButton(command))}
                           >
+                            {command.action === 'script' && <Play size={12} aria-hidden="true" />}
                             {command.name}
                           </button>
                         </div>
@@ -2547,7 +2576,9 @@ export default function App() {
                       if (event.key === 'Tab') {
                         const candidates = [
                           ...(commandHistory.current[active.id] || []).slice().reverse(),
-                          ...settings.quickCommands.map((command) => command.command),
+                          ...settings.quickCommands.flatMap((command) =>
+                            command.action === 'script' ? [] : [command.command],
+                          ),
                         ].filter((command, index, list) => list.indexOf(command) === index);
                         const prefix = current.trimStart().toLocaleLowerCase();
                         const matches = candidates.filter(
@@ -3163,6 +3194,13 @@ export default function App() {
   );
 }
 
+type QuickScript = Pick<AutomationScriptInfo, 'name' | 'language'>;
+const quickScriptKey = (script: QuickScript) => `${script.language}:${script.name}`;
+const quickScriptLabel = (script: QuickScript) => {
+  const { extension, label } = automationScriptTypes[script.language];
+  return `${script.name}${extension} · ${label}`;
+};
+
 function QuickCommandDialog({
   groups,
   initialGroup,
@@ -3177,11 +3215,62 @@ function QuickCommandDialog({
   onSave(command: QuickCommand): Promise<void>;
 }) {
   const [name, setName] = useState(initial?.name || '');
-  const [command, setCommand] = useState(initial?.command || '');
-  const [sendEnter, setSendEnter] = useState(initial?.sendEnter ?? true);
+  const [action, setAction] = useState<'command' | 'script'>(initial?.action ?? 'command');
+  const [command, setCommand] = useState(
+    initial?.action === 'script' ? '' : (initial?.command ?? ''),
+  );
+  const [sendEnter, setSendEnter] = useState(
+    initial?.action === 'script' ? true : (initial?.sendEnter ?? true),
+  );
+  const [scriptKey, setScriptKey] = useState(
+    initial?.action === 'script' ? quickScriptKey(initial.script) : '',
+  );
+  const [scripts, setScripts] = useState<QuickScript[]>([]);
+  const [loadingScripts, setLoadingScripts] = useState(false);
   const [group, setGroup] = useState(initial?.group || initialGroup);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const script = scripts.find((item) => quickScriptKey(item) === scriptKey);
+  useEffect(() => {
+    if (action !== 'script') return;
+    let current = true;
+    setLoadingScripts(true);
+    void api
+      .automationListScripts()
+      .then(
+        (items) => {
+          if (current) setScripts(items);
+        },
+        (reason) => {
+          if (current) setError(errorText(reason));
+        },
+      )
+      .finally(() => {
+        if (current) setLoadingScripts(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [action]);
+  const importScript = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const imported = await api.automationImportScript();
+      if (!imported) return;
+      const { name, language } = imported;
+      const key = quickScriptKey(imported);
+      setScripts((items) => [
+        { name, language },
+        ...items.filter((item) => quickScriptKey(item) !== key),
+      ]);
+      setScriptKey(key);
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="modal-backdrop">
       <form
@@ -3191,15 +3280,23 @@ function QuickCommandDialog({
         aria-labelledby="quick-command-title"
         onSubmit={(event) => {
           event.preventDefault();
+          if (busy || (action === 'script' && (!script || loadingScripts))) return;
           setBusy(true);
           setError('');
-          void onSave({
+          const button = {
             id: initial?.id || crypto.randomUUID(),
             name: name.trim(),
-            command,
-            sendEnter,
             group,
-          }).catch((reason) => {
+          };
+          void onSave(
+            action === 'script' && script
+              ? {
+                  ...button,
+                  action: 'script',
+                  script: { name: script.name, language: script.language },
+                }
+              : { ...button, command, sendEnter },
+          ).catch((reason) => {
             setError(errorText(reason));
             setBusy(false);
           });
@@ -3208,7 +3305,11 @@ function QuickCommandDialog({
         <header className="modal-header">
           <div>
             <div className="eyebrow">QUICK COMMAND</div>
-            <h2 id="quick-command-title">{initial ? t('编辑快捷命令') : t('新建快捷命令')}</h2>
+            <h2 id="quick-command-title">
+              {action === 'script'
+                ? t(initial ? '编辑快捷按钮' : '新建快捷按钮')
+                : t(initial ? '编辑快捷命令' : '新建快捷命令')}
+            </h2>
           </div>
           <button
             className="icon-button"
@@ -3220,51 +3321,124 @@ function QuickCommandDialog({
           </button>
         </header>
         <div className="quick-command-body">
-          <Field label={t('分组')}>
-            <select value={group} onChange={(event) => setGroup(event.target.value)}>
-              {groups.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
+          <div className="quick-command-meta">
+            <Field label={t('分组')}>
+              <select value={group} onChange={(event) => setGroup(event.target.value)}>
+                {groups.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={t('按钮名称')}>
+              <input
+                autoFocus
+                required
+                maxLength={40}
+                placeholder={t('例如：查看进程')}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="quick-action-field">
+            <span>{t('动作')}</span>
+            <div className="quick-action-picker" role="group" aria-label={t('动作')}>
+              {(
+                [
+                  ['command', '发送终端命令'],
+                  ['script', '运行脚本'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={action === value}
+                  disabled={busy}
+                  onClick={() => {
+                    setError('');
+                    setAction(value);
+                  }}
+                >
+                  {t(label)}
+                </button>
               ))}
-            </select>
-          </Field>
-          <Field label={t('按钮名称')}>
-            <input
-              autoFocus
-              required
-              maxLength={40}
-              placeholder={t('例如：查看进程')}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </Field>
-          <Field label={t('命令内容')}>
-            <textarea
-              required
-              maxLength={4096}
-              rows={4}
-              placeholder={t('例如：ps aux | head')}
-              value={command}
-              onChange={(event) => setCommand(event.target.value)}
-            />
-          </Field>
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={sendEnter}
-              onChange={(event) => setSendEnter(event.target.checked)}
-            />
-            {t('发送命令后追加回车')}{' '}
-          </label>
+            </div>
+          </div>
+          {action === 'script' ? (
+            <>
+              <div className="quick-script-picker">
+                <Field label={t('脚本')}>
+                  <select
+                    value={script?.name ? scriptKey : ''}
+                    required
+                    disabled={busy || loadingScripts}
+                    onChange={(event) => setScriptKey(event.target.value)}
+                  >
+                    <option value="">{t(loadingScripts ? '正在加载脚本…' : '请选择脚本')}</option>
+                    {scripts.map((item) => (
+                      <option key={quickScriptKey(item)} value={quickScriptKey(item)}>
+                        {quickScriptLabel(item)}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <button
+                  className="button secondary"
+                  type="button"
+                  disabled={busy || loadingScripts}
+                  onClick={() => void importScript()}
+                >
+                  {t('导入…')}
+                </button>
+              </div>
+              <small className="field-hint">
+                {t(
+                  scriptKey && !script && !loadingScripts
+                    ? '脚本文件已移走、删除或暂时无法访问'
+                    : '点击按钮后，在当前已连接的串口或 SSH 会话运行。',
+                )}
+              </small>
+            </>
+          ) : (
+            <>
+              <Field label={t('命令内容')}>
+                <textarea
+                  required
+                  maxLength={4096}
+                  rows={4}
+                  placeholder={t('例如：ps aux | head')}
+                  value={command}
+                  onChange={(event) => setCommand(event.target.value)}
+                />
+              </Field>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={sendEnter}
+                  onChange={(event) => setSendEnter(event.target.checked)}
+                />
+                {t('发送命令后追加回车')}{' '}
+              </label>
+            </>
+          )}
           {error && <div className="form-error">{error}</div>}
         </div>
         <footer className="modal-footer">
           <button className="button secondary" type="button" onClick={onClose}>
             {t('取消')}{' '}
           </button>
-          <button className="button primary" type="submit" disabled={busy}>
-            {busy ? t('保存中…') : initial ? t('保存修改') : t('保存快捷命令')}
+          <button
+            className="button primary"
+            type="submit"
+            disabled={busy || (action === 'script' && (!script || loadingScripts))}
+          >
+            {busy
+              ? t('保存中…')
+              : initial
+                ? t('保存修改')
+                : t(action === 'script' ? '保存快捷按钮' : '保存快捷命令')}
           </button>
         </footer>
       </form>

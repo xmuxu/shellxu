@@ -19,6 +19,7 @@ test(
     const session = { id: 'stream-test', profile: serialProfile(), state: 'connected' };
     const manager = {
       assertInputAllowed() {},
+      observeOutput: () => () => {},
       view: () => session,
       write: async () => {},
     } as unknown as SessionManager;
@@ -176,6 +177,7 @@ for (const [key, version] of [
       const sent: Array<{ text: string; at: number }> = [];
       const manager = {
         assertInputAllowed() {},
+        observeOutput: () => () => {},
         view: () => session,
         write: async (id: string, text: string) => {
           assert.equal(id, session.id);
@@ -265,6 +267,7 @@ test(
     const sent: Array<{ text: string; at: number }> = [];
     const manager = {
       assertInputAllowed() {},
+      observeOutput: () => () => {},
       view: (id: string) => {
         assert.equal(id, session.id);
         return session;
@@ -338,6 +341,7 @@ test(
     let sendCount = 0;
     const manager = {
       assertInputAllowed() {},
+      observeOutput: () => () => {},
       view: () => session,
       write: async () => {
         sendCount++;
@@ -394,6 +398,7 @@ test(
     ]);
     const manager = {
       assertInputAllowed() {},
+      observeOutput: () => () => {},
       view: (id: string) => sessions.get(id),
       write: async (id: string) => sendCounts.set(id, (sendCounts.get(id) || 0) + 1),
     } as unknown as SessionManager;
@@ -454,6 +459,7 @@ test(
     let sendCount = 0;
     const manager = {
       assertInputAllowed() {},
+      observeOutput: () => () => {},
       view: () => session,
       write: async () => {
         sendCount++;
@@ -491,6 +497,7 @@ test(
     const session = { id: 'session-write-error', profile, state: 'connected' };
     const manager = {
       assertInputAllowed() {},
+      observeOutput: () => () => {},
       view: () => session,
       write: async () => {
         throw new Error('串口被拔出');

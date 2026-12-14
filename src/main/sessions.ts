@@ -753,7 +753,13 @@ export class SessionManager {
   label(id: string) {
     return this.get(id).logLabel;
   }
-  async write(id: string, data: string, owner?: string) {
+  async write(
+    id: string,
+    data: string,
+    owner?: string,
+    options?: { preserveNewlines?: boolean; signal?: AbortSignal },
+  ) {
+    options?.signal?.throwIfAborted();
     this.assertInputAllowed(id, owner);
     // Renderer teardown can deliver a final input event after the session was removed.
     // Ignore that stale event instead of surfacing a user-facing "session not found" toast.
@@ -764,10 +770,11 @@ export class SessionManager {
     if (s.view.profile.kind === 'serial') {
       const p = s.view.profile;
       const newline = { CR: '\r', LF: '\n', CRLF: '\r\n' }[p.newline];
-      const text = data.replace(/\r\n|\r|\n/g, newline);
+      const text = options?.preserveNewlines ? data : data.replace(/\r\n|\r|\n/g, newline);
       const transport = s.transport;
       const generation = s.generation;
       const send = async () => {
+        options?.signal?.throwIfAborted();
         if (s.generation !== generation || s.transport !== transport) return;
         this.assertInputAllowed(id, owner);
         if (s.fileSender) throw new Error(t('文件传输期间不能发送终端输入'));

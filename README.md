@@ -58,6 +58,19 @@ pnpm format:check
 
 多行粘贴显示原生预览确认；取消时不发送。串口的本地回显只在终端显示，不额外写入接收日志。
 
+## 自动化脚本的会话输入和输出
+
+Python 和 PowerShell 脚本均使用运行时选定的会话。
+
+| Python                                         | PowerShell                                                     | 行为                                                                                                                                                                 |
+| ---------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SendCommand(text)`                            | `SendCommand -Text $text`                                      | 发送命令并自动追加回车。                                                                                                                                             |
+| `SendText(text)`                               | `SendText -Text $text`                                         | 保留传入字符和换行，按会话编码发送，返回发送前的输出游标。                                                                                                           |
+| `ReadOutput(from_cursor)`                      | `ReadOutput -FromCursor $cursor`                               | 读取游标以来的设备输出，返回 `text` 和 `nextCursor`。省略游标从本次运行开始读取。                                                                                    |
+| `WaitForOutput(text, timeout_ms, from_cursor)` | `WaitForOutput -Text $text -TimeoutMs $ms -FromCursor $cursor` | 按原文等待标记，默认 5 秒。匹配时返回 `matched`、标记之前的 `text` 和标记之后的 `nextCursor`。超时返回 `matched: false` 及已收到的输出。省略游标时只等调用后的输出。 |
+
+将 `SendText` 的返回值传给 `WaitForOutput`，即可接住设备立即返回的响应。连续读取时传入上次返回的 `nextCursor`。游标仅在该次运行中有效，过旧的游标会报错。设备输出会过滤 ANSI 控制序列，保留换行。
+
 ## 数据与凭据
 
 `config.json` 是带版本号的连接配置、显示设置、窗口布局及已信任主机指纹；写入使用串行队列和临时文件重命名，损坏时拒绝静默覆盖。普通配置不接受密码和口令字段。

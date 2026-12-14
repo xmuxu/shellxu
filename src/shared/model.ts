@@ -78,13 +78,26 @@ export const keywordRuleSchema = z.object({
   enabled: z.boolean().default(true),
 });
 export type KeywordRule = z.infer<typeof keywordRuleSchema>;
-export const quickCommandSchema = z.object({
+export const automationScriptLanguageSchema = z.enum(['powershell', 'python']);
+const quickButtonSchema = z.object({
   id: z.uuid(),
   name: z.string().trim().min(1).max(40),
-  command: z.string().min(1).max(4096),
-  sendEnter: z.boolean().default(true),
   group: z.string().trim().min(1).max(40).default('default'),
 });
+export const quickCommandSchema = z.union([
+  quickButtonSchema.extend({
+    action: z.literal('script'),
+    script: z.object({
+      name: z.string().trim().min(1).max(60),
+      language: automationScriptLanguageSchema,
+    }),
+  }),
+  quickButtonSchema.extend({
+    action: z.literal('command').optional(),
+    command: z.string().min(1).max(4096),
+    sendEnter: z.boolean().default(true),
+  }),
+]);
 export type QuickCommand = z.infer<typeof quickCommandSchema>;
 export const defaultKeywordRules: KeywordRule[] = [
   {
@@ -296,7 +309,6 @@ export type SessionEvent =
   | { type: 'state'; session: SessionView }
   | { type: 'notice'; id: string; message: string };
 export type SessionEventOptions = { sessionId?: string; metadataOnly?: boolean };
-export const automationScriptLanguageSchema = z.enum(['powershell', 'python']);
 export type AutomationScriptLanguage = z.infer<typeof automationScriptLanguageSchema>;
 export const automationScriptTypes = {
   powershell: { label: 'PowerShell', extension: '.ps1' },
