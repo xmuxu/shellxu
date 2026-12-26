@@ -43,6 +43,7 @@ type Runtime = {
   cols: number;
   rows: number;
   outstanding: number;
+  serialDisplay?: SerialDisplayQueue;
   fileSender?: FileSender;
   transferClearTimer?: ReturnType<typeof setTimeout>;
   displayPaused: boolean;
@@ -56,6 +57,55 @@ type Runtime = {
   lastSerialDataAt?: number;
   localCommand?: Extract<LocalSessionMetadata, { type: 'commandStart' }>;
 };
+// Never throttle a UART to match renderer speed. Bound only the display copy.
+class SerialDisplayQueue {
+  private limit = 2 * 1024 * 1024;
+  private fragments = 0;
+  blocks: string[] = [];
+  length = 0;
+  receivedBytes = 0;
+  skipped = 0;
+  peak = 0;
+  overflow = false;
+  push(text: string, replay: boolean) {
+    // Preserve the existing 8 Mi-character manual pause window during replay.
+    if (replay) this.limit = 8 * 1024 * 1024;
+    const before = this.skipped;
+    for (let start = 0; start < text.length; ) {
+      let end = Math.min(start + 16384, text.length);
+      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+      const part = text.slice(start, end);
+      const last = this.blocks.length - 1;
+      if (last >= 0 && this.blocks[last].length + part.length <= 16384) {
+        this.blocks[last] += part;
+        if (++this.fragments >= 256) {
+          // Flatten ropes when a device delivers many very small packets.
+          this.blocks[last] = Buffer.from(this.blocks[last], 'utf16le').toString('utf16le');
+          this.fragments = 0;
+        }
+      } else {
+        this.blocks.push(part);
+        this.fragments = 0;
+      }
+      this.length += part.length;
+      start = end;
+      while (this.length > this.limit) this.skipped += this.take().length;
+    }
+    this.peak = Math.max(this.peak, this.length);
+    if (this.skipped === before || this.overflow) return false;
+    this.overflow = true;
+    return true;
+  }
+  take() {
+    const block = this.blocks.shift()!;
+    this.length -= block.length;
+    if (!this.length) {
+      this.overflow = false;
+      this.limit = 2 * 1024 * 1024;
+    }
+    return block;
+  }
+}
 const localLogDay = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 export type TrustPrompt = (
@@ -171,6 +221,7 @@ export class SessionManager {
       cols: 100,
       rows: 30,
       outstanding: 0,
+      serialDisplay: profile.kind === 'serial' ? new SerialDisplayQueue() : undefined,
       displayPaused: false,
       pendingOutput: '',
       pendingTruncated: false,
@@ -436,16 +487,47 @@ export class SessionManager {
     for (const listener of this.stateListeners) listener(structuredClone(s.view));
     this.emit({ type: 'state', session: structuredClone(s.view) });
   }
-  private emitOutput(s: Runtime, data: string) {
+  private emitOutput(s: Runtime, data: string, replay = false) {
     if (s.view.profile.kind === 'serial') {
       const normalized = normalizeSerialAnsi(data, s.serialAnsiRemainder);
       s.serialAnsiRemainder = normalized.remainder;
       data = normalized.text;
     }
     if (!data) return;
+    const queue = s.serialDisplay;
+    if (queue && (queue.length || s.outstanding + data.length > 256 * 1024)) {
+      if (queue.push(data, replay))
+        this.emit({
+          type: 'notice',
+          id: s.view.id,
+          message: t('串口显示积压过多，已跳过部分屏幕输出。日志记录独立处理。'),
+        });
+      this.drainSerialDisplay(s, queue);
+      return;
+    }
     s.outstanding += data.length;
     if (s.outstanding > 256 * 1024) s.transport?.pause();
     this.emit({ type: 'data', id: s.view.id, data });
+  }
+  private drainSerialDisplay(s: Runtime, queue: SerialDisplayQueue) {
+    if (s.outstanding >= 64 * 1024) return;
+    while (queue.length && s.outstanding < 240 * 1024) {
+      const data = queue.take();
+      s.outstanding += data.length;
+      this.emit({ type: 'data', id: s.view.id, data });
+    }
+  }
+  serialStats(id: string) {
+    const s = this.get(id);
+    const q = s.serialDisplay;
+    if (q)
+      return {
+        receivedBytes: q.receivedBytes,
+        pendingChars: q.length,
+        peakPendingChars: q.peak,
+        skippedChars: q.skipped,
+        peakLogBytes: s.logger?.peakQueued,
+      };
   }
   private timestamp(s: Runtime, data: string) {
     const profile = s.view.profile;
@@ -537,7 +619,10 @@ export class SessionManager {
         signal: abort.signal,
         onData: (data) => {
           if (!current()) return;
-          if (p.kind === 'serial' && data.length) s.lastSerialDataAt = Date.now();
+          if (s.serialDisplay && data.length) {
+            s.serialDisplay.receivedBytes += data.length;
+            s.lastSerialDataAt = Date.now();
+          }
           if (s.fileSender) s.fileSender.consume(data);
           else this.output(s, s.decoder!.write(data));
         },
@@ -642,7 +727,7 @@ export class SessionManager {
       s.transport = transport;
       s.view.state = 'connected';
       transport.resize?.(s.cols, s.rows);
-      if (s.outstanding > 256 * 1024) transport.pause();
+      if (!s.serialDisplay && s.outstanding > 256 * 1024) transport.pause();
       this.publish(s);
     } catch (error) {
       if (!current()) return;
@@ -825,6 +910,7 @@ export class SessionManager {
     const s = this.sessions.get(id);
     if (!s) return;
     s.outstanding = Math.max(0, s.outstanding - count);
+    if (s.serialDisplay) return this.drainSerialDisplay(s, s.serialDisplay);
     if (s.outstanding < 64 * 1024) s.transport?.resume();
   }
   async sendBreak(id: string) {
@@ -853,7 +939,7 @@ export class SessionManager {
     const pending = s.pendingOutput;
     s.pendingOutput = '';
     s.pendingTruncated = false;
-    this.emitOutput(s, pending);
+    this.emitOutput(s, pending, true);
   }
   async sendFile(id: string, file: string, protocol: FileTransferProtocol) {
     this.assertInputAllowed(id);
