@@ -37,7 +37,7 @@ type Runtime = {
   secret?: string;
   decoder?: ReturnType<typeof iconv.getDecoder>;
   logger?: SessionLogger;
-  logDay?: string;
+  logDay?: number;
   logClose?: Promise<void>;
   logTransition?: string[];
   cols: number;
@@ -107,7 +107,7 @@ class SerialDisplayQueue {
   }
 }
 const localLogDay = (date: Date) =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate();
 export type TrustPrompt = (
   host: string,
   port: number,
@@ -562,7 +562,12 @@ export class SessionManager {
     if (fromDevice) {
       if (s.logTransition) s.logTransition.push(input);
       else {
-        if (s.automaticLogger && s.logDay && localLogDay(new Date()) > s.logDay)
+        if (
+          this.loggingSettings.dailyRotation &&
+          s.automaticLogger &&
+          s.logDay &&
+          localLogDay(new Date()) > s.logDay
+        )
           this.rotateDailyLogs();
         s.logger?.write(input);
       }

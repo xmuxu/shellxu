@@ -8,7 +8,7 @@ export class SessionEventBatcher {
   private disposed = false;
   constructor(
     private send: (event: SessionEvent) => void,
-    private delayMs = 8,
+    private delayMs: number | (() => number) = 8,
     private limit = 64 * 1024,
   ) {}
 
@@ -39,7 +39,8 @@ export class SessionEventBatcher {
     batch.size += event.data.length;
     if (batch.size >= this.limit) this.flushSession(event.id);
     if (this.pending.size && !this.timer) {
-      this.timer = setTimeout(() => this.flush(), this.delayMs);
+      const delay = typeof this.delayMs === 'function' ? this.delayMs() : this.delayMs;
+      this.timer = setTimeout(() => this.flush(), delay);
       this.timer.unref?.();
     }
   }
@@ -48,7 +49,11 @@ export class SessionEventBatcher {
     const batch = this.pending.get(id);
     if (!batch) return;
     this.pending.delete(id);
-    this.send({ type: 'data', id, data: batch.chunks.join('') });
+    this.send({
+      type: 'data',
+      id,
+      data: batch.chunks.length === 1 ? batch.chunks[0] : batch.chunks.join(''),
+    });
   }
 
   flush() {

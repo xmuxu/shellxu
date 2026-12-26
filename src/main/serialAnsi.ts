@@ -2,6 +2,7 @@ export type SerialAnsiResult = { text: string; remainder: string };
 
 /** Remove serial display modes that can remain stuck after noisy device output. */
 export function normalizeSerialAnsi(input: string, remainder = ''): SerialAnsiResult {
+  if (!remainder && !/[\x0e\x0f\x1b]/.test(input)) return { text: input, remainder: '' };
   const source = remainder + input;
   let text = '';
   let index = 0;

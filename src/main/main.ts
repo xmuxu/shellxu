@@ -61,6 +61,11 @@ let agentServer: AgentServer;
 const store = new ConfigStore(dataDirectory);
 const vault = new WindowsCredentialVault(temporaryDirectory);
 const idSchema = z.uuid();
+const ackCountSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(2 * 1024 * 1024);
 const secretSchema = z.string().max(1200).optional();
 const devUrl = !app.isPackaged ? process.env.SHELLXU_DEV_URL : undefined;
 const indexUrl = pathToFileURL(path.join(__dirname, '../dist/index.html')).href;
@@ -177,10 +182,15 @@ async function main() {
     if (rendererLoaded) send();
     else window.webContents.once('did-finish-load', send);
   };
-  const sessionEvents = new SessionEventBatcher((event) => {
-    if (!window.isDestroyed() && !window.webContents.isDestroyed())
-      window.webContents.send('session:event', event);
-  });
+  const sessionEvents = new SessionEventBatcher(
+    (event) => {
+      if (!window.isDestroyed() && !window.webContents.isDestroyed())
+        window.webContents.send('session:event', event);
+    },
+    // Only coalesce display IPC. Serial reads, log writes and automation
+    // continue at the device's cadence even while minimized.
+    () => (window.isVisible() && !window.isMinimized() ? 8 : 50),
+  );
   window.on('closed', () => sessionEvents.dispose());
   manager = new SessionManager(
     new TransportRegistry()
@@ -447,15 +457,7 @@ async function main() {
   ipcMain.on('session:ack', (event, id, count) => {
     try {
       trustedSender(event);
-      manager.ack(
-        idSchema.parse(id),
-        z
-          .number()
-          .int()
-          .min(0)
-          .max(2 * 1024 * 1024)
-          .parse(count),
-      );
+      manager.ack(idSchema.parse(id), ackCountSchema.parse(count));
     } catch {}
   });
   handle('session:break', (id) => manager.sendBreak(idSchema.parse(id)));

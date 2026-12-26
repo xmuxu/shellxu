@@ -179,9 +179,9 @@ export class SessionLogger {
     this.batchTimer = undefined;
     if (!this.batchBytes) return;
     this.reopenIfDeleted();
-    const plain = this.batch.join('');
+    const plain = this.batch.length === 1 ? this.batch[0] : this.batch.join('');
     const size = this.batchBytes;
-    this.batch = [];
+    this.batch.length = 0;
     this.batchBytes = 0;
     this.stream.write(plain, () => {
       this.queued -= size;
@@ -200,6 +200,13 @@ export class SessionLogger {
   }
   private addTimestamps(data: string) {
     if (this.timestamp === 'none' && this.printEmptyLines) return data;
+    if (
+      !this.lineStart &&
+      !this.previousCarriageReturn &&
+      !data.includes('\r') &&
+      !data.includes('\n')
+    )
+      return data;
     let result = '';
     let index = 0;
     while (index < data.length) {
