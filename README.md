@@ -1,5 +1,7 @@
 # ShellXu
 
+**简体中文** · [English](README.en.md)
+
 ShellXu 是一款面向 Windows x64 的便携终端，用 Rust 和 GPUI 构建。你可以在同一窗口调试串口设备、登录 SSH 服务器、打开本地命令行，也可以用脚本或 MCP 客户端操作已连接的会话。
 
 ## 下载和使用
