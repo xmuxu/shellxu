@@ -90,12 +90,7 @@ export class SessionLogger {
   private filter = new AnsiTextFilter();
   private stream: WriteStream;
   private stopped = false;
-  private closing?: Promise<void>;
   private queued = 0;
-  peakQueued = 0;
-  private batch: string[] = [];
-  private batchBytes = 0;
-  private batchTimer?: NodeJS.Timeout;
   private lineStart = true;
   private flushTimer?: NodeJS.Timeout;
   private descriptor?: number;
@@ -151,7 +146,6 @@ export class SessionLogger {
   private fail() {
     if (this.stopped) return;
     this.stopped = true;
-    clearTimeout(this.batchTimer);
     clearTimeout(this.flushTimer);
     this.stream.destroy();
     this.onError();
@@ -160,29 +154,13 @@ export class SessionLogger {
     if (this.stopped) return;
     const plain = this.addTimestamps(this.filter.push(data));
     if (!plain) return;
+    this.reopenIfDeleted();
     const size = Buffer.byteLength(plain);
-    if (this.queued + size > 4 * 1024 * 1024) {
-      // Preserve already accepted writes even when the disk cannot keep up.
-      void this.close();
-      this.onError();
+    this.queued += size;
+    if (this.queued > 4 * 1024 * 1024) {
+      this.fail();
       return;
     }
-    this.queued += size;
-    this.peakQueued = Math.max(this.peakQueued, this.queued);
-    this.batch.push(plain);
-    this.batchBytes += size;
-    if (this.batchBytes >= 32768 || this.batch.length >= 512) this.flushBatch();
-    else this.batchTimer ??= setTimeout(() => this.flushBatch(), 8);
-  }
-  private flushBatch() {
-    clearTimeout(this.batchTimer);
-    this.batchTimer = undefined;
-    if (!this.batchBytes) return;
-    this.reopenIfDeleted();
-    const plain = this.batch.length === 1 ? this.batch[0] : this.batch.join('');
-    const size = this.batchBytes;
-    this.batch.length = 0;
-    this.batchBytes = 0;
     this.stream.write(plain, () => {
       this.queued -= size;
       this.scheduleFlush();
@@ -196,17 +174,10 @@ export class SessionLogger {
       fsync(this.descriptor, (error) => {
         if (error) this.fail();
       });
-    }, 17);
+    }, 25);
   }
   private addTimestamps(data: string) {
     if (this.timestamp === 'none' && this.printEmptyLines) return data;
-    if (
-      !this.lineStart &&
-      !this.previousCarriageReturn &&
-      !data.includes('\r') &&
-      !data.includes('\n')
-    )
-      return data;
     let result = '';
     let index = 0;
     while (index < data.length) {
@@ -248,14 +219,12 @@ export class SessionLogger {
     return result;
   }
   async close() {
-    if (this.stopped) return this.closing;
-    this.flushBatch();
+    if (this.stopped) return;
     this.stopped = true;
     clearTimeout(this.flushTimer);
-    this.closing = new Promise<void>((resolve) => {
+    await new Promise<void>((resolve) => {
       this.stream.once('close', resolve);
       this.stream.end();
     });
-    return this.closing;
   }
 }

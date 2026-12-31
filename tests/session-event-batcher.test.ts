@@ -73,29 +73,3 @@ test('低速数据定时发送，释放后没有延迟输出或遗留定时器',
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(events.length, 1);
 });
-
-test('前后台切换只调整下一批的显示等待时间，保留顺序和状态屏障', () => {
-  const events: SessionEvent[] = [];
-  const delays: number[] = [];
-  let delay = 50;
-  const batcher = new SessionEventBatcher(
-    (e) => events.push(e),
-    () => {
-      delays.push(delay);
-      return delay;
-    },
-  );
-  batcher.push({ type: 'data', id: 'a', data: '中' });
-  delay = 8;
-  batcher.push({ type: 'data', id: 'a', data: '文' });
-  batcher.push({ type: 'notice', id: 'a', message: '提示' });
-  batcher.push({ type: 'data', id: 'a', data: '下一条' });
-  batcher.flush();
-  assert.deepEqual(delays, [50, 8]);
-  assert.deepEqual(events, [
-    { type: 'data', id: 'a', data: '中文' },
-    { type: 'notice', id: 'a', message: '提示' },
-    { type: 'data', id: 'a', data: '下一条' },
-  ]);
-  batcher.dispose();
-});

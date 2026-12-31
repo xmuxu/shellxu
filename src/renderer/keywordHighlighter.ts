@@ -84,7 +84,7 @@ export class KeywordHighlighter {
   private rules: ReturnType<typeof compileRules>;
   private scratch: IBufferCell;
   private frame: number | undefined;
-  private previousView?: { type: string; firstLine: number; lines: string[] };
+  private previousView = '';
   private visible = true;
   private markerLines: { marker: IMarker; line: number }[] = [];
   constructor(
@@ -96,8 +96,7 @@ export class KeywordHighlighter {
   }
   setRules(rules: KeywordRule[]) {
     this.rules = compileRules(rules);
-    this.previousView = undefined;
-    if (!this.rules.length) this.clear();
+    this.previousView = '';
     this.refresh();
   }
   setVisible(visible: boolean) {
@@ -108,11 +107,12 @@ export class KeywordHighlighter {
       this.frame = undefined;
       this.clear();
     } else {
+      this.previousView = '';
       this.refresh();
     }
   }
   refresh() {
-    if (!this.visible || !this.rules.length) return;
+    if (!this.visible) return;
     if (this.frame !== undefined) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = undefined;
@@ -131,17 +131,14 @@ export class KeywordHighlighter {
     for (let lineNumber = firstLine; lineNumber < lastLine; lineNumber++) {
       textLines.push(buffer.getLine(lineNumber)?.translateToString(true) || '');
     }
-    const previous = this.previousView;
+    const view = JSON.stringify([buffer.type, firstLine, textLines]);
     if (
-      previous?.type === buffer.type &&
-      previous.firstLine === firstLine &&
-      previous.lines.length === textLines.length &&
-      textLines.every((line, index) => line === previous.lines[index]) &&
+      view === this.previousView &&
       this.markerLines.every(({ marker, line }) => !marker.isDisposed && marker.line === line)
     )
       return;
+    this.previousView = view;
     this.clear();
-    this.previousView = { type: buffer.type, firstLine, lines: textLines };
     const cursorLine = buffer.baseY + buffer.cursorY;
     let remaining = 200;
     for (let lineNumber = firstLine; lineNumber < lastLine && remaining > 0; lineNumber++) {
@@ -169,7 +166,6 @@ export class KeywordHighlighter {
     }
   }
   clear() {
-    this.previousView = undefined;
     for (const disposable of this.disposables.splice(0)) disposable.dispose();
     this.markerLines = [];
   }

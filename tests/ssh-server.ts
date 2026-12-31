@@ -1,7 +1,10 @@
 import { Server, utils, type Connection, type ServerChannel, type WindowChangeInfo } from 'ssh2';
 import type { AddressInfo } from 'node:net';
 
-export async function startSshServer(publicKey?: string) {
+export async function startSshServer(
+  publicKey?: string,
+  onData?: (stream: ServerChannel, data: Buffer) => boolean,
+) {
   const hostKey = utils.generateKeyPairSync('ed25519');
   const parsed = publicKey ? utils.parseKey(publicKey) : undefined;
   const connections = new Set<Connection>();
@@ -41,6 +44,7 @@ export async function startSshServer(publicKey?: string) {
           stream.on('error', () => {});
           stream.write('\x1b[32m你好 ShellXu\x1b[0m\r\nERROR sample\r\n$ ');
           stream.on('data', (data: Buffer) => {
+            if (onData?.(stream, data)) return;
             received.push(data.toString());
             stream.write(data);
           });

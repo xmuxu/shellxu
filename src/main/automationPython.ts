@@ -82,41 +82,24 @@ sys.path.insert(0, os.path.dirname(script))
 lock = threading.Lock()
 
 with open(r"\\.\pipe" + "\\" + os.environ["SHELLXU_AUTOMATION_PIPE"], "r+b", buffering=0) as pipe:
-    def request(payload):
+    def SendCommand(text):
+        if not isinstance(text, str):
+            raise TypeError("SendCommand expects a string")
         with lock:
-            data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-            while data:
-                size = pipe.write(data)
+            request = (json.dumps({"text": text}, ensure_ascii=False) + "\n").encode("utf-8")
+            while request:
+                size = pipe.write(request)
                 if not size:
                     raise RuntimeError("ShellXu command pipe closed")
-                data = data[size:]
+                request = request[size:]
             reply = pipe.readline()
             if not reply:
                 raise RuntimeError("ShellXu command pipe closed")
             result = json.loads(reply.decode("utf-8"))
             if not result.get("ok"):
                 raise RuntimeError(result.get("error", "SendCommand failed"))
-            return result.get("result")
-
-    def SendCommand(text):
-        if not isinstance(text, str):
-            raise TypeError("SendCommand expects a string")
-        request({"text": text})
-
-    def SendText(text):
-        return request({"type": "sendText", "text": text})
-
-    def ReadOutput(from_cursor=0):
-        return request({"type": "readOutput", "fromCursor": from_cursor})
-
-    def WaitForOutput(text, timeout_ms=5000, from_cursor=None):
-        return request({"type": "waitForOutput", "text": text,
-                        "timeoutMs": timeout_ms, "fromCursor": from_cursor})
     try:
-        runpy.run_path(script, init_globals={
-            "SendCommand": SendCommand, "SendText": SendText,
-            "ReadOutput": ReadOutput, "WaitForOutput": WaitForOutput,
-        }, run_name="__main__")
+        runpy.run_path(script, init_globals={"SendCommand": SendCommand}, run_name="__main__")
     finally:
         with lock:
             try:

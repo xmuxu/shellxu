@@ -181,14 +181,3 @@ test('日志空行选项默认保留，关闭后移除连续空行并正确处�
   await filteredLogger.close();
   assert.equal(await readFile(filteredFile, 'utf8'), 'first\nsecond\r\n');
 });
-
-test('磁盘积压超限时告警并保留已接收的批次', async () => {
-  const file = path.join(await testDirectory('logger-limit-'), 'test.log');
-  let errors = 0;
-  const log = new SessionLogger(file, () => errors++, 'none');
-  log.write('accepted');
-  log.write('x'.repeat(4 * 1024 * 1024));
-  assert.equal(errors, 1);
-  await log.close();
-  assert.equal(await readFile(file, 'utf8'), 'accepted');
-});

@@ -11,6 +11,18 @@ const option = (name: string, fallback: string) => {
 };
 const duration = Number(option('--duration-seconds', '7200'));
 const interval = Number(option('--sample-seconds', '30'));
+const batchMs = Number(option('--batch-ms', '200'));
+const uiSeconds = Number(option('--ui-seconds', duration < 60 ? '5' : '300'));
+const visible = option('--visible', 'false') === 'true';
+const wallRate = option('--wall-rate', 'false') === 'true';
+if (
+  !Number.isInteger(batchMs / 10) ||
+  batchMs < 10 ||
+  !Number.isFinite(uiSeconds) ||
+  uiSeconds <= 0
+) {
+  throw new Error('--batch-ms must be a positive multiple of 10 and --ui-seconds must be positive');
+}
 const output = path.resolve(
   option('--output', `test-results/soak-${new Date().toISOString().replace(/[:.]/g, '-')}`),
 );
@@ -219,14 +231,16 @@ async function main() {
     app.process().on('exit', (code, signal) => {
       if (!intentionalClose) void event('error', `程序意外退出 code=${code} signal=${signal}`);
     });
-    await app.evaluate(({ BrowserWindow, dialog, powerSaveBlocker }) => {
+    await app.evaluate(({ BrowserWindow, dialog, powerSaveBlocker }, visible) => {
       dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
       const window = BrowserWindow.getAllWindows()[0];
       powerSaveBlocker.start('prevent-app-suspension');
-      window.on('show', () => window.hide());
-      window.hide();
+      if (!visible) {
+        window.on('show', () => window.hide());
+        window.hide();
+      }
       window.webContents.setBackgroundThrottling(false);
-    });
+    }, visible);
     await page.locator('.app-header').waitFor();
     const metrics = async (phase: string, latency = 0) => {
       const processes = await bounded(
@@ -368,14 +382,18 @@ async function main() {
           channel.pauses++;
           continue;
         }
-        const text = Array.from({ length: 20 }, () => {
+        const lineCount = wallRate
+          ? Math.min(Math.floor((now - start) / 10) - channel.lines, batchMs / 2)
+          : batchMs / 10;
+        if (lineCount <= 0) continue;
+        const text = Array.from({ length: lineCount }, () => {
           const sequence = ++channel.lines;
           return `S${channel.slot} ${String(sequence).padStart(10, '0')} ${sequence % 20 === 0 ? '\x1b[33mWARN\x1b[0m' : 'INFO'} device 0123456789 abcdefghijklmnopqrstuvwxyz 中文日志持续压力测试 status=OK\r\n`;
         }).join('');
         channel.bytes += Buffer.byteLength(text);
         channel.blocked = !channel.stream.write(text);
       }
-    }, 200);
+    }, batchMs);
     await persist();
     let nextSample = 0,
       nextUi = 0,
@@ -457,7 +475,7 @@ async function main() {
           );
         }
         report.uiChecks++;
-        nextUi = elapsed + (duration < 60 ? 5 : 300);
+        nextUi = elapsed + uiSeconds;
       }
       await delay(500);
     }

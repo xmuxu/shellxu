@@ -336,16 +336,6 @@ export const english: Readonly<Record<string, string>> = {
   关闭快捷命令: 'Close quick command',
   分组: 'Group',
   按钮名称: 'Button name',
-  动作: 'Action',
-  发送终端命令: 'Send Command',
-  运行脚本: 'Run Script',
-  '运行脚本：{0}': 'Run script: {0}',
-  '正在加载脚本…': 'Loading scripts…',
-  请选择脚本: 'Choose a script',
-  '导入…': 'Import…',
-  '点击按钮后，在当前已连接的串口或 SSH 会话运行。':
-    'Runs in the active connected serial or SSH session.',
-  保存快捷按钮: 'Save Quick Button',
   '例如：查看进程': 'e.g. Show processes',
   命令内容: 'Command',
   '例如：ps aux | head': 'e.g. ps aux | head',
@@ -782,8 +772,6 @@ export const english: Readonly<Record<string, string>> = {
   '无法重命名现有日志文件，将从新文件继续记录。':
     'Could not rename the existing log. Logging will continue in a new file.',
   会话不存在: 'Session not found',
-  '串口显示积压过多，已跳过部分屏幕输出。日志记录独立处理。':
-    'Serial display backlog exceeded the limit. Some screen output was skipped. Logging is handled separately.',
   '暂停期间输出超过 8 MB，较早的屏幕内容已丢弃；文本日志不受影响。':
     'Paused output exceeded 8 MB. Older screen output was discarded. The text log was retained.',
   会话正在连接或已连接: 'Session is connecting or already connected',

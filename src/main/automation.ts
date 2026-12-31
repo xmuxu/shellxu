@@ -23,7 +23,6 @@ import net, { type Server, type Socket } from 'node:net';
 import path from 'node:path';
 import { automationOutputFolder, automationScriptTypes } from '../shared/model';
 import { findAutomationPython, pythonBootstrap } from './automationPython';
-import { AutomationSessionOutput } from './automationSessionOutput';
 import type { SessionManager } from './sessions';
 import type {
   AutomationRunEvent,
@@ -57,31 +56,15 @@ $pipe.Connect(10000)
 $script:shxReader = [System.IO.StreamReader]::new($pipe, $utf8, $false, 1024, $true)
 $script:shxWriter = [System.IO.StreamWriter]::new($pipe, $utf8, 1024, $true)
 $script:shxWriter.AutoFlush = $true
-function Invoke-ShellXuRequest($Payload) {
-  $request = $Payload | ConvertTo-Json -Compress
+function SendCommand {
+  [CmdletBinding()]
+  param([Parameter(Mandatory = $true, Position = 0)][string]$Text)
+  $request = @{ text = $Text } | ConvertTo-Json -Compress
   $script:shxWriter.WriteLine($request)
   $replyText = $script:shxReader.ReadLine()
   if ([string]::IsNullOrEmpty($replyText)) { throw 'ShellXu 发送通道已关闭' }
   $reply = $replyText | ConvertFrom-Json
   if (-not $reply.ok) { throw [string]$reply.error }
-  $reply.result
-}
-function SendCommand {
-  [CmdletBinding()]
-  param([Parameter(Mandatory = $true, Position = 0)][string]$Text)
-  $null = Invoke-ShellXuRequest @{ text = $Text }
-}
-function SendText {
-  param([Parameter(Mandatory = $true)][string]$Text)
-  Invoke-ShellXuRequest @{ type = 'sendText'; text = $Text }
-}
-function ReadOutput {
-  param([long]$FromCursor = 0)
-  Invoke-ShellXuRequest @{ type = 'readOutput'; fromCursor = $FromCursor }
-}
-function WaitForOutput {
-  param([Parameter(Mandatory = $true)][string]$Text, [int]$TimeoutMs = 5000, [Nullable[long]]$FromCursor)
-  Invoke-ShellXuRequest @{ type = 'waitForOutput'; text = $Text; timeoutMs = $TimeoutMs; fromCursor = $FromCursor }
 }
 $exitCode = 0
 try {
@@ -289,9 +272,6 @@ type ActiveRun = {
   cancelDelay?: () => void;
   outputBuffer: string;
   outputCursor: number;
-  sessionOutput: AutomationSessionOutput;
-  sessionOutputAbort: AbortController;
-  unsubscribeOutput?: () => void;
 };
 
 export class AutomationScriptRunner {
@@ -416,11 +396,7 @@ export class AutomationScriptRunner {
     const sessionName = sessionLabel || defaultSessionName;
     const interval = Math.max(0, Math.min(60000, Math.trunc(intervalMs)));
     const scriptPath = this.scripts.scriptPath(scriptName, language);
-    try {
-      await access(scriptPath, constants.R_OK);
-    } catch {
-      throw new Error(t('脚本文件已移走、删除或暂时无法访问'));
-    }
+    await access(scriptPath);
     const python = language === 'python' ? await this.resolvePython() : undefined;
     const languageLabel = automationScriptTypes[language].label;
     await mkdir(this.logsDirectory, { recursive: true });
@@ -513,12 +489,7 @@ export class AutomationScriptRunner {
       bootstrapPath,
       outputBuffer: '',
       outputCursor: 0,
-      sessionOutput: new AutomationSessionOutput(),
-      sessionOutputAbort: new AbortController(),
     };
-    run.unsubscribeOutput = this.sessions.observeOutput((id, text, fromDevice) => {
-      if (id === sessionId && fromDevice) run.sessionOutput.append(text);
-    });
     this.active.set(id, run);
     log?.on('error', (error) => {
       if (!run.finished) void this.fail(run, t('执行记录写入失败：{0}', error.message));
@@ -608,39 +579,9 @@ export class AutomationScriptRunner {
     let text = '';
     try {
       if (run.finished || run.stopping) throw new Error(run.stopping || t('脚本已停止'));
-      const request = JSON.parse(line) as {
-        type?: unknown;
-        text?: unknown;
-        fromCursor?: number | null;
-        timeoutMs?: number;
-      };
+      const request = JSON.parse(line) as { type?: unknown; text?: unknown };
       if (request.type === 'done') {
         run.scriptDone = true;
-        return;
-      }
-      if (request.type === 'readOutput' || request.type === 'waitForOutput') {
-        try {
-          let result;
-          if (request.type === 'readOutput') {
-            result = run.sessionOutput.read(request.fromCursor ?? 0);
-          } else {
-            const { text, timeoutMs = 5000 } = request;
-            if (typeof text !== 'string' || !text.length || text.length > 4096)
-              throw new Error('Output marker must contain 1–4096 characters');
-            if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 60000)
-              throw new Error('Output timeout must be between 0 and 60000 ms');
-            result = await run.sessionOutput.wait(
-              text,
-              timeoutMs,
-              request.fromCursor ?? run.sessionOutput.cursor,
-              run.sessionOutputAbort.signal,
-            );
-          }
-          if (!socket.destroyed) socket.write(`${JSON.stringify({ ok: true, result })}\n`);
-        } catch (error) {
-          if (!socket.destroyed)
-            socket.write(`${JSON.stringify({ ok: false, error: (error as Error).message })}\n`);
-        }
         return;
       }
       if (typeof request.text !== 'string' || request.text.length > 65536)
@@ -664,17 +605,12 @@ export class AutomationScriptRunner {
       const target = this.sessions.view(run.sessionId);
       if (target.state !== 'connected') throw new Error(t('目标会话已断开，脚本已停止'));
       text = request.text;
-      const raw = request.type === 'sendText';
-      const cursor = run.sessionOutput.cursor;
-      await this.sessions.write(run.sessionId, raw ? text : text + '\r', undefined, {
-        preserveNewlines: raw,
-        signal: run.sessionOutputAbort.signal,
-      });
+      await this.sessions.write(run.sessionId, text + '\r');
       if (this.sessions.view(run.sessionId).state !== 'connected')
         throw new Error(t('目标会话已断开，脚本已停止'));
       run.lastSentAt = Date.now();
       this.output(run, 'sent', text);
-      socket.write(`${JSON.stringify({ ok: true, result: cursor })}\n`);
+      socket.write(`${JSON.stringify({ ok: true })}\n`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       socket.write(`${JSON.stringify({ ok: false, error: message })}\n`);
@@ -686,7 +622,6 @@ export class AutomationScriptRunner {
     run.stopping = message;
     run.failure = true;
     run.cancelDelay?.();
-    run.sessionOutputAbort.abort();
     this.output(run, 'error', message);
     run.child.kill();
   }
@@ -695,7 +630,6 @@ export class AutomationScriptRunner {
     if (!run || run.id !== id || run.finished || run.stopping) return;
     run.stopping = message;
     run.cancelDelay?.();
-    run.sessionOutputAbort.abort();
     run.child.kill();
   }
   async stopAll() {
@@ -724,8 +658,6 @@ export class AutomationScriptRunner {
     run.finished = true;
     if (run.socketCloseTimer) clearTimeout(run.socketCloseTimer);
     run.cancelDelay?.();
-    run.sessionOutputAbort.abort();
-    run.unsubscribeOutput?.();
     run.socket?.destroy();
     run.server.close();
     run.log?.end(`[${new Date().toISOString()}] [${status}] ${message}\n`);

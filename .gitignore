@@ -10,3 +10,5 @@ playwright-report/
 .shellxu-data/
 ShellHubData/
 ShellXuData/
+/rust-gpui/target/
+ShellXuGPUIData/

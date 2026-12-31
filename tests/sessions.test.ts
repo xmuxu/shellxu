@@ -532,10 +532,8 @@ test('串口 GB18030 跨字节解码、换行转换、本地回显与终端输�
   await manager.write(session.id, '命令\r');
   assert.equal(iconv.decode(writes[0], 'gb18030'), '命令\r\n');
   ctx.onData(Buffer.alloc(300 * 1024, 65));
-  assert.equal(paused, false);
-  assert.ok(manager.serialStats(session.id)!.pendingChars > 0);
+  assert.equal(paused, true);
   manager.ack(session.id, 400 * 1024);
-  assert.equal(manager.serialStats(session.id)!.pendingChars, 0);
   assert.equal(paused, false);
   ctx.onClose(new Error('设备拔出'));
   assert.equal(manager.view(session.id).state, 'disconnected');
@@ -695,48 +693,4 @@ test('错误消息剥离凭据，日志失败不改变连接状态', async () =>
   await until(() => connected.events.some((e) => e.type === 'notice'));
   assert.equal(connected.manager.view(serial.id).state, 'connected');
   await connected.manager.shutdown();
-});
-
-test('串口界面长时间不确认时限制显示积压，文件仍逐字完整，恢复后继续显示', async () => {
-  let ctx!: TransportContext;
-  const { manager, events, directory } = await fixture(
-    new TransportRegistry().register({
-      kind: 'serial',
-      open: async (_, context) => {
-        ctx = context;
-        return {
-          write: async () => {},
-          close() {},
-          pause() {
-            assert.fail('不应暂停串口');
-          },
-          resume() {},
-        };
-      },
-    }),
-  );
-  const { id } = manager.create(serialProfile());
-  await manager.connect(id);
-  const file = path.join(directory, 'overflow.log');
-  await manager.toggleLog(id, async () => file);
-  const block = Buffer.alloc(16384, 65);
-  for (let i = 0; i < 180; i++) {
-    block[0] = 65 + (i % 26);
-    ctx.onData(block);
-  }
-  const stats = manager.serialStats(id)!;
-  assert.equal(stats.receivedBytes, 180 * block.length);
-  assert.ok(stats.skippedChars > 0 && stats.peakPendingChars <= 2 * 1024 * 1024);
-  assert.equal(events.filter((e) => e.type === 'notice').length, 1);
-  for (let i = 0; i < 20; i++) manager.ack(id, 256 * 1024);
-  assert.equal(manager.serialStats(id)!.pendingChars, 0);
-  ctx.onData(Buffer.from('end'));
-  assert.ok(events.some((e) => e.type === 'data' && e.data === 'end'));
-  await manager.shutdown();
-  const expected =
-    Array.from(
-      { length: 180 },
-      (_, i) => String.fromCharCode(65 + (i % 26)) + 'A'.repeat(block.length - 1),
-    ).join('') + 'end';
-  assert.ok((await readFile(file, 'utf8')).endsWith(expected));
 });
