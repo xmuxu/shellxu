@@ -91,7 +91,6 @@ function Start-ShellXuMcp {
     Stop-ShellXuMcp
     $directoryPath = [IO.Path]::GetFullPath($Directory)
     $executable = Join-Path $directoryPath 'ShellXu.exe'
-    $entry = Join-Path $directoryPath 'resources\app.asar\dist-electron\agent.cjs'
     if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
         throw ("找不到 ShellXu.exe，请检查 Directory：" + $directoryPath)
     }
@@ -106,7 +105,7 @@ function Start-ShellXuMcp {
     if ($dataArgument -match '^[A-Za-z]:$') { $dataArgument += '\.' }
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $executable
-    $info.Arguments = ('"{0}" --agent-mcp --agent-data-dir "{1}" --client-name "{2}"' -f $entry, $dataArgument, $ClientName)
+    $info.Arguments = ('--agent-mcp --agent-data-dir "{0}" --client-name "{1}"' -f $dataArgument, $ClientName)
     $info.WorkingDirectory = $directoryPath
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -116,7 +115,6 @@ function Start-ShellXuMcp {
     $utf8 = New-Object Text.UTF8Encoding($false)
     $info.StandardOutputEncoding = $utf8
     $info.StandardErrorEncoding = $utf8
-    $info.EnvironmentVariables['ELECTRON_RUN_AS_NODE'] = '1'
     $process = New-Object Diagnostics.Process
     $process.StartInfo = $info
     [void]$process.Start()
@@ -146,7 +144,7 @@ function Get-ShellXuMcpTools {
 function Invoke-ShellXuTool {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('list_sessions', 'acquire_session', 'renew_session', 'release_session', 'send_command', 'send_key', 'read_output')]
+        [ValidateSet('list_sessions', 'acquire_session', 'renew_session', 'release_session', 'send_command', 'send_key', 'read_output', 'wait_for_output', 'get_serial_status', 'mark_debug_log', 'reconnect_serial', 'reboot_into_uboot')]
         [string]$Name,
         [hashtable]$Arguments = @{}
     )

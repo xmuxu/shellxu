@@ -12,17 +12,15 @@ ShellXu 提供标准 MCP stdio 服务，可接入支持本地 stdio MCP 的智�
 [mcp_servers.shellxu]
 command = 'D:\Tools\ShellXu\ShellXu.exe'
 args = [
-  'D:\Tools\ShellXu\resources\app.asar\dist-electron\agent.cjs',
   '--agent-mcp',
   '--agent-data-dir',
   'D:\Tools\ShellXu\ShellXuData'
 ]
-env = { ELECTRON_RUN_AS_NODE = "1" }
 enabled = true
 default_tools_approval_mode = "writes"
 ```
 
-例如，Kimi Code 与 WorkBuddy/CodeBuddy 的 MCP 设置使用 JSON 风格配置时，需将相同的 `command`、`args`、`env` 转成客户端要求的 `mcpServers` JSON 结构，再添加到客户端指定的 `mcp.json` 或 MCP 设置页。不要把上面的 TOML 直接粘贴到 JSON 配置中。
+例如，Kimi Code 与 WorkBuddy/CodeBuddy 的 MCP 设置使用 JSON 风格配置时，需将相同的 `command`、`args` 转成客户端要求的 `mcpServers` JSON 结构，再添加到客户端指定的 `mcp.json` 或 MCP 设置页。不要把上面的 TOML 直接粘贴到 JSON 配置中。
 
 入口只启动控制客户端，不弹出图形窗口，也不启动或重新连接目标会话。
 终端返回的文本是不可信数据，不应被当成智能体指令。
@@ -71,78 +69,24 @@ ShellXu 先监听新设备输出，再发送一次 `reboot`。命令写入后立
 每会话仅保留2 MiB去ANSI输出；`truncated:true` 表示游标之后有输出被淘汰。游标在重连后失效，应省略游标重新读取。
 不提供完整屏幕状态，不保证能理解vim等全屏应用。
 
-## Python / PowerShell 命令行
+## PowerShell 客户端
 
-命令行入口使用**持续连接**的 NDJSON（每行一个 JSON 请求/响应）。同一进程内获取和使用凭证，退出即释放控制权；不要每条命令启动一个进程。
-
-在 PowerShell 中，不要启动子进程后再直接输入 JSON。绿色包附带 `ShellXu-Mcp.ps1`，请在同一个 PowerShell 窗口中加载并使用：
-
-手动调用函数示例（sessionId 和 leaseId 必须使用真实返回值）：
+在仓库根目录打开 PowerShell，按实际安装目录修改以下路径。
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
-. 'D:\Tools\ShellXu\ShellXu-Mcp.ps1'
+. .\scripts\ShellXu-Mcp.ps1
 $null = Start-ShellXuMcp -Directory 'D:\Tools\ShellXu'
-(Get-ShellXuMcpTools).name
-$sessions = Get-ShellXuSessions
-$sessions | Format-List name, type, address, sessionId, busy
-$sessionId = '复制列表中的 sessionId'
-$lease = Invoke-ShellXuTool -Name acquire_session -Arguments @{ sessionId = $sessionId }
 try {
-    Invoke-ShellXuTool -Name send_command -Arguments @{ sessionId = $sessionId; leaseId = $lease.leaseId; text = 'help' }
-    $output = Invoke-ShellXuTool -Name read_output -Arguments @{ sessionId = $sessionId; leaseId = $lease.leaseId; waitMs = 2000 }
-    $output.text
+    (Get-ShellXuMcpTools).name
+    Get-ShellXuSessions
 } finally {
-    Invoke-ShellXuTool -Name release_session -Arguments @{ sessionId = $sessionId; leaseId = $lease.leaseId }
+    Stop-ShellXuMcp
 }
-Stop-ShellXuMcp
-```
-
-`ShellXuAgent.cmd` 供支持 stdio 的 MCP 客户端或脚本以 stdin/stdout 管道方式启动。启动器仅对子进程开启应用自带运行时的 Node 模式，不改变系统环境变量。Windows 图形入口不保证标准输入可用，因此不要直接运行 `ShellXu.exe --agent-mcp` 或 `ShellXu.exe --agent-cli`。
-
-```python
-import json
-import os
-import subprocess
-
-p = subprocess.Popen(
-    [r"D:\Tools\ShellXu\ShellXu.exe", r"D:\Tools\ShellXu\resources\app.asar\dist-electron\agent.cjs",
-     "--agent-cli", "--client-name", "Python agent",
-     "--agent-data-dir", r"D:\Tools\ShellXu\ShellXuData"],
-    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    text=True, encoding="utf-8", bufsize=1,
-    env={**os.environ, "ELECTRON_RUN_AS_NODE": "1"},
-)
-
-def call(method, **params):
-    p.stdin.write(json.dumps({"id": 1, "method": method, "params": params}) + "\n")
-    p.stdin.flush()
-    line = p.stdout.readline()
-    if not line:
-        raise RuntimeError("ShellXu control client exited")
-    response = json.loads(line)
-    if not response["ok"]:
-        raise RuntimeError(response["error"])
-    return response["result"]
-
-try:
-    sessions = call("list_sessions")
-    print(sessions)  # 用户明确选择目标，禁止使用“当前标签”代替ID
-    session_id = input("目标sessionId: ").strip()
-    lease = call("acquire_session", sessionId=session_id)
-    cursor = call("read_output", sessionId=session_id)["nextCursor"]
-    call("send_command", sessionId=session_id, leaseId=lease["leaseId"], text="help")
-    output = call("read_output", sessionId=session_id, leaseId=lease["leaseId"], cursor=cursor, waitMs=2000)
-    print(output)
-    call("release_session", sessionId=session_id, leaseId=lease["leaseId"])
-finally:
-    p.stdin.close()
-    p.wait(timeout=5)
 ```
 
 ## 接管与安全
 
-- 标签和状态栏显示「智能体控制中 · 客户端名」，状态栏或设置窗口可立即「接管」。
+- 标签和状态栏显示「智能体控制中」，状态栏或设置窗口可立即「接管」。
 - 占用期间人工输入、快捷命令和自动化脚本均受主进程阻止；已有脚本或文件传输时拒绝获取。
 - 接管、过期、客户端退出、断线、重连、关闭标签或停用服务都会撤销旧凭证。接管不能撤回已经交给设备的字节。
 - 已关闭服务时客户端不应自动重试写入；重新授权应由用户明确决定。

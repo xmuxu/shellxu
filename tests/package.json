@@ -1,0 +1,9 @@
+{
+  "name": "shellxu-integration-tests",
+  "private": true,
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "ssh2": "1.17.0",
+    "tsx": "4.23.15"
+  }
+}

@@ -1,82 +1,56 @@
 # ShellXu
 
-Windows x64 桌面 SSH / 串口客户端。Electron + React + TypeScript，终端使用 xterm.js，通信使用 ssh2 和 serialport。
+ShellXu 是一款面向 Windows x64 的便携终端，用 Rust 和 GPUI 构建。你可以在同一窗口调试串口设备、登录 SSH 服务器、打开本地命令行，也可以用脚本或 MCP 客户端操作已连接的会话。
 
-## 直接运行
+## 下载和使用
 
-构建后的程序位于 `release/win-unpacked/ShellXu.exe`。整个 `win-unpacked` 文件夹一起保留或复制，双击 EXE 即可运行，无需安装 Node.js。该版本尚未进行代码签名。
+1. 从 [GitHub Releases](https://github.com/xmuxu/shellxu/releases/latest) 下载以 `win-x64-portable.zip` 结尾的绿色包。
+2. 将整个 `ShellXu` 文件夹解压到有写入权限的位置，运行 `ShellXu.exe`。无需安装 Node.js 或 Rust。
+3. 点击「新建连接」，选择 SSH、串口或本地终端。界面语言可在「视图 → 偏好设置」中切换。
 
-默认数据保存在程序旁的 `ShellXuData` 文件夹；开发模式保存在项目的 `.shellxu-data`。因此请放在有写入权限的 D/E 盘目录中。可通过环境变量 `SHELLXU_DATA_DIR` 指定其他数据位置。连接不会随应用重启自动恢复。
+**从 0.3.x 升级**时，建议先在旧版导出配置并备份 `ShellXuData`。将新版解压到新目录，再通过「会话 → 导入配置」迁移。密码、私钥口令和环境变量不随导出文件迁移。请重新核对主机指纹，并检查脚本、私钥和日志路径。详见[使用与迁移指南](docs/usage.md)。
 
-## 开发
+## 主要功能
 
-需要 Windows x64、Node.js 22.12+（或 24 LTS）、pnpm 11。使用本机已有的 Node.js 与 pnpm，不进行全局安装。
+| 场景 | 功能 |
+| --- | --- |
+| 串口调试 | 波特率、数据位、校验、流控、编码、换行和回显设置，拖放文件传输 |
+| SSH | 密码和私钥认证、主机指纹核对、窗口尺寸同步、ZMODEM 文件传输 |
+| 本地终端 | Windows PowerShell、CMD，以及已安装的 PowerShell 7、WSL 和 Git Bash |
+| 工作台 | 会话分组、标签拖动、分屏、搜索、快捷命令、关键词高亮和自定义主题 |
+| 日志 | 指定保存目录、去除空行、每日零点创建新文件 |
+| 自动化 | PowerShell 和 Python 脚本、后台运行、单独保存运行输出。Python 脚本需要本机安装 Python 3.7 或更高版本 |
+| 智能体控制 | 通过本机 MCP 查看会话、发送命令、等待输出和执行串口调试操作 |
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1
-pnpm dev
-```
-
-`setup.ps1` 将 Electron 下载缓存、构建缓存和临时目录定向到 `D:\ProgramFiles\ShellXuDev`；依赖保存在项目的 `node_modules`，pnpm 元数据缓存也在 D 盘。不需要安装 .NET SDK、Rust、Python 或 Visual Studio C++ 工具链。serialport 使用随包附带的 Windows x64 Node-API 二进制；ssh2 使用纯 JavaScript 后备实现。
-
-前端代码支持热更新。修改主进程或 preload 后，停止并重新运行 `pnpm dev`。
-
-```powershell
-pnpm build          # 类型检查、前端与 Electron 主进程构建
-pnpm start          # 启动已构建版本
-pnpm test           # 单元与通信集成测试
-pnpm test:ui        # 启动真实 Electron 的桌面自动化；无需下载 Chromium
-pnpm dist           # 生成 release/win-unpacked
-pnpm format:check
-```
-
-## 功能
-
-- 界面语言：在“偏好设置”即时切换跟随系统、简体中文或 English，重启后保留选择。设备和脚本输出保留原文。
-- SSH2：密码、私钥及带口令私钥认证；连接超时与取消；SHA256 主机指纹首次确认、持久信任与变化阻止；交互式 PTY 与窗口尺寸同步。
-- 串口：枚举/刷新 COM 端口，自定义波特率、数据位、停止位、校验和流控；Break、本地回显、CR/LF/CRLF。默认 115200 / 8N1 / 无流控。
-- 会话：保存、编辑、复制、删除、单层分组和名称/地址搜索；多标签独立运行、手动断开与重连，切回断线标签后可按 Enter 重连。
-- 终端：ANSI/VT 控制序列、颜色、光标、备用屏幕、默认 5,000 行回看；选择、复制粘贴、搜索和清屏。默认 UTF-8，可选 GB18030，支持跨通信分块解码，默认主题为 Sublime Classic。
-- 命令窗口：高度可拖动，支持多行编辑，按 Enter 发送、Shift+Enter 换行；快捷命令支持创建、删除和分组，默认使用 `default` 组，并可从“查看”菜单隐藏。
-- 自动化脚本：在“工具 → 自动化脚本”新建或导入 PowerShell（`.ps1`）和 Python（`.py`）脚本。两种语言均可向选定的 SSH 或串口会话发送命令，分别使用 `SendCommand "status"` 和 `SendCommand("status")`。支持后台运行、定向停止、实时输出及可选日志。导入的脚本保存到原文件。
-- Python 脚本需要本机安装 Python 3.7 或以上的 Python 3 版本，新安装推荐 Python 3.14。绿色版不含 Python。ShellXu 可自动检测已安装的解释器，也可手动选择 `python.exe`（包括虚拟环境）；脚本需要第三方库时请安装到所选环境。
-- 外观：Solarized Dark、One Monokai、Solarized Light、GitHub Light、淡绿护眼、中性灰、经典灰、Sublime Classic、Sublime Spectrum 和 Monokai Pro统一作用于整个应用；支持字体、字号、0–9,999,999 行终端缓冲、全局壁纸及透明度、侧栏宽度及折叠状态、窗口位置/尺寸/最大化恢复。
-- 标签拖动：在标签栏内左右拖动可排序；拖到终端区或标签栏右侧边缘可左右分屏，Esc 取消拖动。
-- 自定义颜色：在“偏好设置 → 自定义颜色…”中调整当前主题的终端颜色和界面文字，或基于已有主题新建、重命名及删除自定义主题；支持 HEX/RGB、即时预览、单项和整套重置。保存后应用并随配置导入导出，取消则丢弃本次调色。
-- 日志：通过顶部菜单统一启停所有会话并设置保存目录；每行固定添加精确到毫秒的日期和时间，新建会话自动继承。日志以 UTF-8 尽快刷新到文件，保存接收输出并去除 ANSI/OSC/DCS 控制序列，文件错误不影响连接。
-
-双击左侧会话连接，或通过会话右侧菜单操作。SSH 没有保存凭据时会先打开连接表单。
-
-| 操作                    | 快捷键                               |
-| ----------------------- | ------------------------------------ |
-| 复制选中文本            | Ctrl+Shift+C                         |
-| 粘贴                    | Ctrl+Shift+V / Ctrl+V / Shift+Insert |
-| 搜索终端                | Ctrl+Shift+F                         |
-| 下一个 / 上一个搜索结果 | Enter / Shift+Enter                  |
-| 关闭搜索                | Esc                                  |
-| 发送中断                | Ctrl+C                               |
-
-多行粘贴显示原生预览确认；取消时不发送。串口的本地回显只在终端显示，不额外写入接收日志。
-
-## 数据与凭据
-
-`config.json` 是带版本号的连接配置、显示设置、窗口布局及已信任主机指纹；写入使用串行队列和临时文件重命名，损坏时拒绝静默覆盖。普通配置不接受密码和口令字段。
-
-勾选记住后，凭据保存在当前 Windows 用户的凭据管理器中，目标名称为 `ShellXu/<配置 UUID>`。密码通过子进程管道传递，不放在命令行参数或临时脚本文件中。私钥只记录文件路径。复制会话不复制凭据；删除会话同时删除已保存凭据。修改 SSH 主机、用户名或认证方式时，旧凭据失效，需重新输入。
-
-指纹变化时不会提供“一键忽略”。核实服务器确实重建后，可先关闭程序并备份配置，再删除 `knownHosts` 中对应的 `[主机]:端口` 条目，下次连接重新核实指纹。
-
-## 验证范围
-
-自动化覆盖本机真实 SSH 服务的三种认证、指纹验证、控制字符、PTY 尺寸、5 会话隔离、重连与日志；串口使用官方 MockBinding 覆盖字节收发、占用、Break 和错误断开。Windows 凭据管理器使用真实系统 API 验证 Unicode 保存/读取/删除。
-
-桌面测试覆盖配置增删改查、持久化、串口表单与无效设备提示、5 个真实 SSH 标签、输入、搜索、多行粘贴取消、日志、重连与渲染沙箱。测试输出位于 `test-results`，不加入 Git。
-
-物理 COM 设备热插拔，以及真实 Linux 的 `vim` / `top` 仍需硬件与目标主机手动验收；底层终端和 SSH PTY 功能已实现。首版未包含 SFTP、Telnet、跳板机、端口转发、分屏、批量执行、脚本或云同步。
-
-扩展协议与代码结构见 [架构说明](docs/architecture.md)。
+按 `Ctrl+Shift+F` 搜索终端内容，按 `Ctrl+Tab` 或 `Ctrl+Shift+Tab` 切换标签。按住 Ctrl 滚动鼠标滚轮可调整终端字号。
 
 ## 智能体控制
 
-「工具 → 智能体控制」可临时启用本机 MCP / 命令行接口。支持列出已有连接、独占获取指定会话、发送命令/按键及按游标读取输出；状态栏可一键接管。默认关闭，重启不保留授权。
-绿色包附带 `ShellXuAgent.cmd`，复用自带运行时，无需安装 Node.js。配置与权限边界见 [智能体控制使用说明](docs/agent-control.md)。
+在「工具 → 智能体控制」中启用服务，选择客户端配置格式并复制到 MCP 客户端。移动程序后需要重新生成配置。开启后，获准接入的本机客户端能够读取已连接会话的输出并申请控制权。请只授权可信客户端。
+
+详见 [MCP 配置、调用流程和 PowerShell 示例](docs/agent-control.md)。
+
+## 从源码构建
+
+在 Windows x64 上安装 Rust stable 的 MSVC 工具链、Visual Studio C++ Build Tools 和 Windows SDK。在仓库根目录打开 PowerShell，执行以下命令。
+
+```powershell
+cargo test --locked --release
+cargo build --locked --release
+.\scripts\package.ps1
+& .\release\win-unpacked\ShellXu.exe
+```
+
+打包前请退出正在使用目标文件的 ShellXu 实例。脚本将可执行文件和合并后的许可证打入 `release/ShellXu-<版本>-win-x64-portable.zip`，不包含用户配置、凭据或日志。
+
+## 仓库结构
+
+- `src/` 包含终端、会话、传输、自动化、MCP 和界面代码，单元测试与对应模块放在一起。
+- `assets/` 保存应用图标，`app.rc` 和 `build.rs` 负责嵌入 Windows 资源。
+- `scripts/` 包含打包、性能测试、图标生成和 PowerShell MCP 客户端。
+- `tests/` 提供[可选集成测试](tests/README.md)，仅这些外部测试工具使用 Node.js。
+- `docs/` 包含使用指南和智能体接口说明。
+
+## 许可证
+
+ShellXu 使用 [MIT 许可证](LICENSE)。界面图标的授权说明见 [Lucide 许可证](LUCIDE-LICENSE)。
