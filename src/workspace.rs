@@ -14,6 +14,8 @@ mod chrome;
 mod connection;
 #[path = "workspace_agent.rs"]
 mod control;
+#[path = "workspace_debug.rs"]
+mod debug;
 #[path = "workspace_scripts.rs"]
 mod scripts;
 #[path = "workspace_tools.rs"]
@@ -118,6 +120,7 @@ fn visible_panes_do_not_raise_unread() {
     assert!(!session_visible(2, Some(&s), 3));
 }
 struct Session {
+    desk: Option<debug::Desk>,
     profile_id: Option<String>,
     has_connected: bool,
     unread: bool,
@@ -238,6 +241,7 @@ enum CloseRequest {
     Application,
 }
 pub struct Workspace {
+    pending_paint: Option<Instant>,
     file_dialog: Option<(usize, String, u64, usize)>,
     sessions: Vec<Session>,
     next_id: usize,
@@ -606,6 +610,8 @@ struct QuickDraft {
 }
 
 struct ConnectionDraft {
+    debug_only: bool,
+    live: Option<usize>,
     kind: ConnectionKind,
     port: Entity<InputState>,
     baud: Entity<InputState>,
@@ -636,6 +642,7 @@ struct ConnectionDraft {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ConnectionKind {
+    Debug,
     Serial,
     Ssh,
     Local,
@@ -711,21 +718,48 @@ impl Workspace {
         let workbench_keys =
             cx.intercept_keystrokes(
                 move |event, window, cx| match event.keystroke.key.as_str() {
-                    "f" | "F" if event.keystroke.modifiers.control
-                        && event.keystroke.modifiers.shift
-                        && !event.keystroke.modifiers.alt
-                        && !event.keystroke.modifiers.platform =>
+                    "enter" if event.keystroke.modifiers.control => {
+                        let _ = workspace.update(cx, |v, cx| {
+                            if !v.modal_visible()
+                                && v.sessions
+                                    .iter()
+                                    .find(|s| s.id == v.active)
+                                    .and_then(|s| s.desk.as_ref())
+                                    .is_some_and(|d| {
+                                        d.visible
+                                            && d.input.read(cx).focus_handle(cx).is_focused(window)
+                                    })
+                            {
+                                cx.stop_propagation();
+                                window.prevent_default();
+                                v.debug_action(v.active, "send", window, cx);
+                            }
+                        });
+                    }
+                    "f" | "F"
+                        if event.keystroke.modifiers.control
+                            && event.keystroke.modifiers.shift
+                            && !event.keystroke.modifiers.alt
+                            && !event.keystroke.modifiers.platform =>
                     {
                         let _ = workspace.update(cx, |view, cx| {
                             if view.modal_visible() || view.tab_edit.is_some() {
                                 return;
                             }
-                            if let Some(session) = view.sessions.iter().find(|s| s.id == view.active) {
+                            if let Some(session) =
+                                view.sessions.iter().find(|s| s.id == view.active)
+                            {
                                 cx.stop_propagation();
                                 window.prevent_default();
                                 view.app_menu = None;
                                 view.terminal_menu = false;
-                                session.terminal.update(cx, |t, cx| t.open_search(window, cx));
+                                if view.debug_visible(view.active) {
+                                    view.debug_action(view.active, "find", window, cx)
+                                } else {
+                                    session
+                                        .terminal
+                                        .update(cx, |t, cx| t.open_search(window, cx));
+                                }
                                 cx.notify();
                             }
                         });
@@ -900,6 +934,7 @@ impl Workspace {
         )
         .detach();
         let mut view = Self {
+            pending_paint: None,
             file_dialog: None,
             sessions: Vec::new(),
             next_id: 1,
@@ -972,6 +1007,60 @@ impl Workspace {
                 view.service(true, cx);
             }
         }
+        // Invalidate the cached scene after desktop/monitor or focus transitions.
+        cx.observe_window_visibility(window, |_, _, w, cx| {
+            w.refresh();
+            cx.notify()
+        })
+        .detach();
+        cx.observe_window_activation(window, |_, w, cx| {
+            if w.is_window_active() {
+                w.refresh();
+                cx.notify()
+            }
+        })
+        .detach();
+        // Only intervene when a requested debugger frame hasn't been drawn for a second.
+        #[cfg(windows)]
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let result = cx.update(|w, cx| {
+                    this.update(cx, |v, cx| {
+                        if !v
+                            .pending_paint
+                            .is_some_and(|t| t.elapsed() >= Duration::from_secs(1))
+                        {
+                            return;
+                        }
+                        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                        use windows_sys::Win32::UI::WindowsAndMessaging::{
+                            IsIconic, PostMessageW, WM_PAINT,
+                        };
+                        let Ok(handle) = HasWindowHandle::window_handle(w) else {
+                            return;
+                        };
+                        let RawWindowHandle::Win32(raw) = handle.as_raw() else {
+                            return;
+                        };
+                        let hwnd = raw.hwnd.get() as _;
+                        // The HWND belongs to this window and is accessed on its UI thread.
+                        if unsafe { IsIconic(hwnd) } != 0 {
+                            return;
+                        }
+                        w.refresh();
+                        cx.notify();
+                        unsafe {
+                            PostMessageW(hwnd, WM_PAINT, 0, 0);
+                        }
+                    })
+                });
+                if !matches!(result, Ok(Ok(()))) {
+                    break;
+                }
+            }
+        })
+        .detach();
         if let Some((duration, output)) = options.benchmark {
             let started = Instant::now();
             cx.spawn_in(window, async move |this, cx| {
@@ -1064,7 +1153,15 @@ impl Workspace {
                         }
                     }
                 });
+                let desk = match &target {
+                    Some(Target::Serial { options, .. }) => options
+                        .assistant
+                        .clone()
+                        .map(|c| debug::Desk::new(id, c, window, cx)),
+                    _ => None,
+                };
                 self.sessions.push(Session {
+                    desk,
                     profile_id,
                     has_connected: false,
                     unread: false,
@@ -1225,7 +1322,11 @@ impl Workspace {
             self.active = id;
             self.menu = None;
             self.operation_error = None;
-            let focus = session.terminal.read(cx).focus_handle();
+            let focus = if let Some(d) = session.desk.as_ref().filter(|d| d.visible) {
+                d.input.read(cx).focus_handle(cx)
+            } else {
+                session.terminal.read(cx).focus_handle()
+            };
             window.focus(&focus, cx);
             cx.notify();
         }
@@ -1299,6 +1400,8 @@ impl Workspace {
         self.menu = None;
         self.operation_error = None;
         self.connection = Some(ConnectionDraft {
+            debug_only: kind == ConnectionKind::Debug,
+            live: None,
             by_key: false,
             remember: false,
             keep_alive: true,
@@ -1335,14 +1438,22 @@ impl Workspace {
                     .default_value(self.ports.first().map(|p| p.0.clone()).unwrap_or_default())
             }),
             baud: cx.new(|cx| InputState::new(window, cx).default_value("115200")),
-            serial: serial::Options::default(),
+            serial: serial::Options {
+                assistant: (kind == ConnectionKind::Debug).then(Default::default),
+                ..Default::default()
+            },
             name: cx.new(|cx| InputState::new(window, cx).placeholder(kind.example())),
-            group: cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::tr("默认分组"))),
+            group: cx
+                .new(|cx| InputState::new(window, cx).placeholder(crate::locale::tr("默认分组"))),
             host: cx.new(|cx| InputState::new(window, cx).placeholder("192.168.1.100")),
             ssh_port: cx.new(|cx| InputState::new(window, cx).default_value("22")),
             username: cx.new(|cx| InputState::new(window, cx).placeholder("root")),
-            key: cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::tr("选择已有私钥文件"))),
-            cwd: cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::tr("留空使用用户主目录"))),
+            key: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::locale::tr("选择已有私钥文件"))
+            }),
+            cwd: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::locale::tr("留空使用用户主目录"))
+            }),
             shell: Shell::default(),
             profile_id: None,
         });
@@ -1354,6 +1465,7 @@ impl Workspace {
 
     fn edit_profile(&mut self, profile: Profile, window: &mut Window, cx: &mut Context<Self>) {
         let kind = match &profile.target {
+            Target::Serial { options, .. } if options.assistant.is_some() => ConnectionKind::Debug,
             Target::Serial { .. } => ConnectionKind::Serial,
             Target::Ssh { .. } => ConnectionKind::Ssh,
             Target::Local { .. } => ConnectionKind::Local,
@@ -1497,7 +1609,7 @@ impl Workspace {
         };
         let value = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
         let target = match draft.kind {
-            ConnectionKind::Serial => {
+            ConnectionKind::Serial | ConnectionKind::Debug => {
                 let port = value(&draft.port);
                 value(&draft.baud)
                     .parse::<u32>()
@@ -1511,7 +1623,15 @@ impl Workspace {
                     .map(|baud| Target::Serial {
                         port,
                         baud,
-                        options: draft.serial.clone(),
+                        options: {
+                            let mut o = draft.serial.clone();
+                            if draft.kind != ConnectionKind::Debug {
+                                o.assistant = None
+                            } else {
+                                o.assistant.get_or_insert_default().normalize()
+                            }
+                            o
+                        },
                     })
             }
             ConnectionKind::Local => Some(Target::Local {
@@ -1641,6 +1761,14 @@ impl Workspace {
         } else {
             name
         };
+        let live = draft.live;
+        if let Some(id) = live
+            && !self.can_change_port(id, cx)
+        {
+            self.operation_error = Some(crate::locale::tr("请先断开串口").into());
+            cx.notify();
+            return;
+        }
         let mut saved_profile = draft.profile_id.clone();
         if save {
             let id = draft
@@ -1702,6 +1830,13 @@ impl Workspace {
         }
         self.connection = None;
         self.menu = None;
+        if let Some(id) = live {
+            self.apply_port_settings(id, target, saved_profile, name, window, cx);
+            if connect {
+                self.toggle_connection(window, cx)
+            }
+            return;
+        }
         if !connect {
             self.close_overlay(window, cx);
             return;
@@ -1812,6 +1947,11 @@ impl Workspace {
             {
                 self.file_dialog = None;
             }
+            if let Some(d) = &mut session.desk
+                && matches!(event, Event::Disconnected | Event::Failed(_))
+            {
+                d.disconnected(matches!(event, Event::Failed(_)));
+            }
             let prior = &session.status;
             let notice = match &event {
                 Event::Connected if session.has_connected && *prior != Status::Connected => {
@@ -1907,6 +2047,16 @@ impl Workspace {
                     session.terminal.update(cx, |t, cx| t.progress(p, cx));
                     return;
                 }
+                Event::Wire(tx, bytes, at, now) => {
+                    let pump = tx.is_some() && session.can_debug_send(cx);
+                    if let Some(d) = &mut session.desk {
+                        d.wire(tx, &bytes, at, now);
+                        if pump {
+                            d.pump(&session.commands);
+                        }
+                    }
+                    return;
+                }
                 Event::Read(bytes) => {
                     if !bytes.is_empty() && matches!(session.target, Some(Target::Serial { .. })) {
                         session.control.last_received = Some(chrono::Utc::now().timestamp_millis());
@@ -1942,6 +2092,9 @@ impl Workspace {
                     }
                     if let Some(sim) = session.simulated.as_mut() {
                         sim.observe(&bytes);
+                    }
+                    if session.desk.as_ref().is_some_and(|d| d.visible) {
+                        return;
                     }
                     if session.paused {
                         if session.pending.append(&bytes) {
@@ -2076,6 +2229,14 @@ impl Workspace {
                 None => return,
             },
         };
+        let mut request = request;
+        if let Command::Connect(p) = &mut request {
+            p.options.assistant = session
+                .desk
+                .as_ref()
+                .filter(|d| d.visible)
+                .map(|d| d.cfg.clone());
+        }
         let next = if matches!(request, Command::Disconnect) {
             Status::Disconnecting
         } else {
@@ -2086,6 +2247,9 @@ impl Workspace {
             cx.notify();
             return;
         }
+        if let Some(d) = &mut session.desk {
+            d.stop();
+        }
         session.control.reset();
         session.job = None;
         session.status = next;
@@ -2095,7 +2259,11 @@ impl Workspace {
             terminal.connected(false);
             cx.notify();
         });
-        let focus = session.terminal.read(cx).focus_handle();
+        let focus = if let Some(d) = session.desk.as_ref().filter(|d| d.visible) {
+            d.input.read(cx).focus_handle(cx)
+        } else {
+            session.terminal.read(cx).focus_handle()
+        };
         window.focus(&focus, cx);
         cx.notify();
     }

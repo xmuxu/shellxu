@@ -243,14 +243,23 @@ impl Workspace {
                     "偏好设置",
                 ],
             ),
-            AppMenu::Tools => (if english { 193. } else { 151. }, &["自动化脚本", "智能体控制", "日志"]),
+            AppMenu::Tools => (
+                if english { 193. } else { 151. },
+                &["自动化脚本", "智能体控制", "日志"],
+            ),
         };
         div()
             .absolute()
             .top(px(31.))
             .left(px(offset))
             .occlude()
-            .w(px(if english && matches!(menu, AppMenu::Session | AppMenu::Edit) { 288. } else { 238. }))
+            .w(px(
+                if english && matches!(menu, AppMenu::Session | AppMenu::Edit) {
+                    288.
+                } else {
+                    238.
+                },
+            ))
             .p(px(5.))
             .flex()
             .flex_col()
@@ -402,7 +411,15 @@ impl Workspace {
                                         }
                                     }
                                     (AppMenu::Edit, _) => {
-                                        if let Some(session) = view
+                                        if view.debug_visible(view.active) && matches!(index, 4 | 5)
+                                        {
+                                            view.debug_action(
+                                                view.active,
+                                                if index == 4 { "find" } else { "clear" },
+                                                window,
+                                                cx,
+                                            );
+                                        } else if let Some(session) = view
                                             .sessions
                                             .iter_mut()
                                             .find(|session| session.id == view.active)
@@ -901,7 +918,18 @@ impl Workspace {
     fn profile_row(&self, index: usize, cx: &Context<Self>) -> impl IntoElement {
         let p = &self.config.profiles[index];
         let (glyph, detail) = match &p.target {
-            Target::Serial { port, baud, .. } => ("Cable", format!("{port} · {baud}")),
+            Target::Serial {
+                port,
+                baud,
+                options,
+            } => (
+                if options.assistant.is_some() {
+                    "Activity"
+                } else {
+                    "Cable"
+                },
+                format!("{port} · {baud}"),
+            ),
             Target::Ssh { host, username, .. } => ("Server", format!("{username}@{host}")),
             Target::Local { shell, cwd, .. } => {
                 ("Terminal", format!("{} {}", shell.code(), cwd.display()))
@@ -926,6 +954,7 @@ impl Workspace {
         let (bg, ink) = match glyph {
             "Terminal" => (0x403823, 0xe8c982),
             "Server" => (0x243641, 0x81b1da),
+            "Activity" => (crate::themes::color(0x203d38), 0x68ddbd),
             _ => (0x302b40, 0xb3a0d8),
         };
         div()
@@ -1043,7 +1072,11 @@ impl Workspace {
                         .top(px(38.))
                         .right(px(4.))
                         .occlude()
-                        .w(px(if crate::locale::is_english() { 212. } else { 146. }))
+                        .w(px(if crate::locale::is_english() {
+                            212.
+                        } else {
+                            146.
+                        }))
                         .rounded(px(6.))
                         .p_1()
                         .bg(crate::themes::rgb(RAISED))
@@ -1347,7 +1380,10 @@ impl Workspace {
                 let (surface, label_color) = if failed {
                     (if active { 0xa12c40 } else { 0x50212c }, 0xffe4e7)
                 } else if active {
-                    (selected_tab(strip, accent), session.color.unwrap_or_else(|| color(TEXT)))
+                    (
+                        selected_tab(strip, accent),
+                        session.color.unwrap_or_else(|| color(TEXT)),
+                    )
                 } else if session.unread {
                     (0x172231, session.color.unwrap_or(0xc5d8e8))
                 } else {
@@ -1585,7 +1621,11 @@ impl Workspace {
                             .child(icon("Search", 15., MUTED))
                             .on_click(cx.listener(move |v, _: &ClickEvent, w, cx| {
                                 if let Some(s) = v.sessions.iter().find(|s| s.id == id) {
-                                    s.terminal.update(cx, |t, cx| t.open_search(w, cx));
+                                    if v.debug_visible(id) {
+                                        v.debug_action(id, "find", w, cx)
+                                    } else {
+                                        s.terminal.update(cx, |t, cx| t.open_search(w, cx));
+                                    }
                                 }
                             })),
                     )
@@ -1635,6 +1675,7 @@ impl Workspace {
                     "暂停显示串口输出"
                 },
                 "发送 Break",
+                "串口调试助手",
             ]
         };
         div()
@@ -1647,7 +1688,11 @@ impl Workspace {
             .border_color(crate::themes::rgb(BORDER))
             .rounded(px(6.))
             .p_1()
-            .w(px(if crate::locale::is_english() { 310. } else { 218. }))
+            .w(px(if crate::locale::is_english() {
+                310.
+            } else {
+                218.
+            }))
             .children(labels.into_iter().enumerate().map(|(i, label)| {
                 let local = local.clone();
                 div()
@@ -1700,6 +1745,8 @@ impl Workspace {
                                     cx,
                                 ),
                             }
+                        } else if i == 2 {
+                            v.debug_action(v.active, "view", w, cx);
                         } else if i == 1 {
                             v.serial_break(cx);
                         } else if let Some(s) = v.sessions.iter_mut().find(|s| s.id == v.active) {
@@ -1837,9 +1884,9 @@ impl Workspace {
                                 .h(px(57.))
                                 .text_size(px(28.))
                                 .font_weight(gpui_kit::FontWeight::BOLD)
-                                .child(tr("连接，从这里开始。")),
+                                .child(tr("连接，从这里开始")),
                         )
-                        .child(div().h(px(81.)))
+                        .child(div().h(px(14.)))
                         .child(
                             div()
                                 .flex()
@@ -1868,17 +1915,33 @@ impl Workspace {
                                 )),
                         )
                         .child(div().h(px(16.)))
-                        .child(card(
-                            "welcome-local",
-                            ConnectionKind::Local,
-                            "本地终端",
-                            "PowerShell、CMD、WSL",
-                            "与 Git Bash",
-                            "新建本地终端",
-                            "Terminal",
-                            0xeaca79,
-                            630.,
-                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(16.))
+                                .child(card(
+                                    "welcome-local",
+                                    ConnectionKind::Local,
+                                    "本地终端",
+                                    "PowerShell、CMD、WSL",
+                                    "与 Git Bash",
+                                    "新建本地终端",
+                                    "Terminal",
+                                    0xeaca79,
+                                    307.,
+                                ))
+                                .child(card(
+                                    "welcome-debug",
+                                    ConnectionKind::Debug,
+                                    "串口调试助手",
+                                    "查看原始字节与 HEX 数据",
+                                    "支持定时发送和收发统计",
+                                    "新建调试会话",
+                                    "Activity",
+                                    0x68ddbd,
+                                    307.,
+                                )),
+                        )
                         .child(
                             div()
                                 .mt(px(12.))
@@ -2657,6 +2720,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.pending_paint = None;
         let mut unread = 0;
         for s in &mut self.sessions {
             if super::session_visible(self.active, self.split.as_ref(), s.id) {
@@ -2810,12 +2874,10 @@ impl Render for Workspace {
                                     })
                                     .children((terminal.is_none()&&self.split.is_none()).then(|| self.welcome(cx)))
                                     .children(self.split.map(|split| self.split_view(split, cx)))
-                                    .children(terminal.filter(|_| self.split.is_none())).children((self.split.is_none()&&cx.has_active_drag()).then(Self::dock_preview)),
+                                    .children((self.split.is_none()&&self.debug_visible(self.active)).then(||self.debug_panel(self.active,cx))).children(terminal.filter(|_| self.split.is_none()&&!self.debug_visible(self.active))).children((self.split.is_none()&&cx.has_active_drag()).then(Self::dock_preview)),
                             )
                             .children(
-                                self.sessions
-                                    .iter()
-                                    .any(|session| session.simulated.is_none())
+                                ( !self.debug_visible(self.active) && self.sessions.iter().any(|session| session.simulated.is_none()))
                                     .then(|| self.command_panel(cx)),
                             ),
                     ),

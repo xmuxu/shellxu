@@ -6906,7 +6906,7 @@ dependencies = [
 
 [[package]]
 name = "shellxu-gpui"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",

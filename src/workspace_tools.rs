@@ -489,7 +489,8 @@ impl Workspace {
                                 })),
                         )
                 }))
-                .children(terminal)
+                .children(self.debug_visible(id).then(|| self.debug_panel(id, cx)))
+                .children(terminal.filter(|_| !self.debug_visible(id)))
                 .children(cx.has_active_drag().then(Self::dock_preview))
                 .relative()
                 .child(
@@ -2029,20 +2030,30 @@ impl Workspace {
                                     .p_2()
                                     .cursor_pointer()
                                     .when(selected, |row| {
-                                        row.flex().items_center().justify_between().gap_2()
+                                        row.flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
                                             .bg(gpui_kit::rgb(fill))
                                             .text_color(gpui_kit::rgb(ink))
                                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     })
                                     .when(!selected, |row| {
-                                        row.bg(crate::themes::rgb(if current == label && !matches!(key, "theme" | "theme-source") {
-                                            0x28364a
-                                        } else {
-                                            0x34352d
-                                        })).hover(|s| s.bg(crate::themes::rgb(0x1f201b)))
+                                        row.bg(crate::themes::rgb(
+                                            if current == label
+                                                && !matches!(key, "theme" | "theme-source")
+                                            {
+                                                0x28364a
+                                            } else {
+                                                0x34352d
+                                            },
+                                        ))
+                                        .hover(|s| s.bg(crate::themes::rgb(0x1f201b)))
                                     })
                                     .child(div().min_w(px(0.)).truncate().child(label))
-                                    .children(selected.then(|| crate::icons::icon("BoxTick", 14., ink)))
+                                    .children(
+                                        selected.then(|| crate::icons::icon("BoxTick", 14., ink)),
+                                    )
                                     .on_click(cx.listener(move |v, _: &ClickEvent, w, cx| {
                                         if let Some(d) = &mut v.preferences {
                                             match key {

@@ -6,6 +6,7 @@ mod automation;
 mod backdrop;
 mod config;
 mod credential;
+mod debug_wire;
 mod icons;
 mod integration;
 mod locale;

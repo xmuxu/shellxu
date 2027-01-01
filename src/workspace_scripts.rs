@@ -519,7 +519,7 @@ impl Workspace {
             cx.notify();
             return;
         };
-        if s.job.is_some() || s.terminal.read(cx).busy() {
+        if s.debug_busy() || s.job.is_some() || s.terminal.read(cx).busy() {
             self.operation_error = Some("会话正在使用中".into());
             cx.notify();
             return;
@@ -638,8 +638,9 @@ impl Workspace {
             && d.path.is_file()
             && !running
             && !d.saved.trim().is_empty()
-            && session
-                .is_some_and(|s| s.status == Status::Connected && !s.terminal.read(cx).busy());
+            && session.is_some_and(|s| {
+                s.status == Status::Connected && !s.debug_busy() && !s.terminal.read(cx).busy()
+            });
         let row = || div().flex().gap_2().items_center().flex_wrap();
         let btn = |id, label| Self::button(id, tr(label));
         let chooser = |id: &'static str,

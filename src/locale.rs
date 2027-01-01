@@ -38,6 +38,100 @@ pub fn tr(chinese: &str) -> &str {
         return chinese;
     }
     match chinese {
+        "串口调试助手" => "Serial Debugger",
+        "新建串口调试助手" => "New Serial Debugger",
+        "新建调试会话" => "New Debug Session",
+        "查看原始字节与 HEX 数据" => "Inspect raw bytes in hex",
+        "支持定时发送和收发统计" => "Timed sends and RX/TX counters",
+        "例如：传感器调试" => "e.g. Sensor test",
+        "收发选项" => "I/O options",
+        "发送格式" => "Send format",
+        "接收显示" => "Receive format",
+        "默认开启时间戳和自动滚动，连接后不会自动发送。" => {
+            "Timestamps and auto-scroll are on by default. Connecting sends no data."
+        }
+        "下一页" => "Next",
+        "不追加换行" => "No ending",
+        "串口设置" => "Port settings",
+        "仅发送 TX" => "TX only",
+        "仅接收 RX" => "RX only",
+        "会话未连接或正在使用中" => "Disconnected or busy",
+        "会话正在使用中" => "Session in use",
+        "停止录制" => "Stop recording",
+        "全部方向" => "RX + TX",
+        "写入滞后，已停止录制" => "Writer stalled. Recording stopped.",
+        "切换到终端" => "Terminal view",
+        "十六进制数据" => "Hex data",
+        "单击复制 HEX，Shift 单击复制文本，双击回填" => {
+            "Click to copy hex, Shift-click for text, double-click to load"
+        }
+        "原始数据已保存" => "Raw data saved",
+        "参数无效" => "Invalid value",
+        "发送中" => "Sending",
+        "发送区" => "Send",
+        "发送完成" => "Sent",
+        "发送队列不可用" => "Send queue unavailable",
+        "固定字节分行" => "Fixed length",
+        "字节数" => "Bytes",
+        "按设定间隔重复发送当前内容" => {
+            "Repeat the current content at the set interval"
+        }
+        "按设定间隔依次循环发送所有快捷指令" => {
+            "Cycle through all presets at the set interval"
+        }
+        "定时发送" => "Repeat",
+        "导出失败" => "Export failed",
+        "导出记录" => "Export",
+        "已淘汰记录" => "Evicted rows",
+        "应用" => "Apply",
+        "录制 BIN" => "Record BIN",
+        "循环队列" => "Loop queue",
+        "快捷发送" => "Presets",
+        "指令" => "Command",
+        "指令名称" => "Preset name",
+        "指令数量或名称超限" => "Too many presets or name too long",
+        "按 LF 分行" => "Split on LF",
+        "按空闲间隔分行" => "Idle gap",
+        "搜索与分行" => "Find / split",
+        "搜索文本或 HEX" => "Find text or hex",
+        "收发记录" => "Traffic",
+        "文本" => "Text",
+        "断开" => "Disconnect",
+        "方向" => "Dir",
+        "无法无损转换为文本" => "Invalid text for this encoding",
+        "时间" => "Time",
+        "时间戳" => "Timestamp",
+        "暂停显示" => "Pause",
+        "暂停显示，仍在接收" => "Paused. Still receiving.",
+        "正在录制接收字节" => "Recording raw RX",
+        "清空显示" => "Clear",
+        "自动滚动" => "Follow",
+        "计数清零" => "Reset counters",
+        "记录已导出" => "Exported",
+        "请先保存指令" => "Save a preset first",
+        "请先点击「断开」，再打开串口设置" => {
+            "Click Disconnect first, then open Port settings."
+        }
+        "请先断开串口" => "Disconnect before changing port settings",
+        "请先检查发送内容" => "Check input first",
+        "错误" => "Errors",
+        "间隔范围 10–3600000 ms" => "Interval: 10–3600000 ms",
+        "＋ 保存当前内容" => "+ Save preset",
+        "HEX 只能包含 0–9、A–F 和空格" => "Use 0–9, A–F and spaces",
+        "HEX 必须成对输入" => "Incomplete hex byte",
+        "内容过长，请使用文件发送" => "Too long. Send a file instead.",
+        "无法编码" => "Encoding failed",
+        "请输入发送内容" => "Enter data",
+        "无流控" => "No flow control",
+        "显示详情" => "Details",
+        "收起详情" => "Hide details",
+        "结束" => "End",
+        "请在断开后修改参数" => "Disconnect to edit settings",
+        "输入数据或从下方选择快捷指令" => "Enter data or choose a preset below",
+        "已复制 HEX" => "Hex copied",
+        "已复制文本" => "Text copied",
+        "切换到调试助手" => "Debugger view",
+        "发送间隔" => "Interval",
         "终端主题" => "Terminal Theme",
         "版本" => "Version",
         "例如：KEY=VALUE" => "e.g. KEY=VALUE",
@@ -142,6 +236,7 @@ pub fn tr(chinese: &str) -> &str {
         }
         "命令内容" => "Command",
         "发送命令后追加回车" => "Append Enter",
+        "修改内容" => "Edit preset",
         "保存修改" => "Save changes",
         "保存快捷按钮" => "Save button",
         "保存快捷命令" => "Save command",
@@ -349,7 +444,7 @@ pub fn tr(chinese: &str) -> &str {
         "↻  重新连接" => "↻  Reconnect",
         "暂无会话" => "No sessions",
         "›_  工作台" => "›_  Workspace",
-        "连接，从这里开始。" => "Start with a connection.",
+        "连接，从这里开始" => "Start with a connection",
         "选择一种连接方式，开始你的终端会话。" => {
             "Choose a connection type to start a terminal session."
         }

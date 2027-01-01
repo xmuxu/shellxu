@@ -136,7 +136,9 @@ fn run(slot: usize, requests: Receiver<Command>, events: Sender<Event>) {
                 });
             }
             Ok(
-                Command::Checked(_)
+                Command::Monitor(_)
+                | Command::Packet(..)
+                | Command::Checked(_)
                 | Command::Connect(_)
                 | Command::RetrySsh(_)
                 | Command::Start

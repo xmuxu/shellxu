@@ -28,6 +28,8 @@ pub struct Options {
     pub timestamp: Timestamp,
     pub backspace: Backspace,
     pub local_echo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assistant: Option<crate::debug_wire::Settings>,
 }
 
 impl Default for Options {
@@ -42,6 +44,7 @@ impl Default for Options {
             timestamp: Timestamp::None,
             backspace: Backspace::Del,
             local_echo: false,
+            assistant: None,
         }
     }
 }
@@ -99,6 +102,9 @@ pub enum Field {
     Encoding,
     Timestamp,
     Backspace,
+    DebugView,
+    DebugSend,
+    DebugEnding,
 }
 
 impl Field {
@@ -123,6 +129,9 @@ impl Field {
             Self::Encoding => "字符编码",
             Self::Timestamp => "接收时间戳",
             Self::Backspace => "退格键",
+            Self::DebugView => "接收显示",
+            Self::DebugSend => "发送格式",
+            Self::DebugEnding => "发送换行",
         }
     }
 
@@ -135,6 +144,9 @@ impl Field {
             Self::Newline => &["CR", "LF", "CRLF"],
             Self::Encoding => &["UTF-8", "GB18030（中文）"],
             Self::Timestamp => &["关闭", "时间（HH:mm:ss.SSS）", "日期和时间"],
+            Self::DebugView => &["文本", "HEX", "HEX + ASCII"],
+            Self::DebugSend => &["文本", "HEX"],
+            Self::DebugEnding => &["不追加换行", "CR", "LF", "CRLF"],
             Self::Backspace => &["DEL（0x7F，默认）", "BS（0x08）"],
         }
     }
@@ -157,6 +169,9 @@ impl Field {
             Self::Encoding => options.encoding as usize,
             Self::Timestamp => options.timestamp as usize,
             Self::Backspace => options.backspace as usize,
+            Self::DebugView => options.assistant.as_ref().map_or(0, |s| s.view.min(2)),
+            Self::DebugSend => options.assistant.as_ref().is_some_and(|s| s.hex) as usize,
+            Self::DebugEnding => options.assistant.as_ref().map_or(3, |s| s.ending.min(3)),
         };
         self.choices()[index]
     }
@@ -185,6 +200,9 @@ impl Field {
             Self::Timestamp => {
                 options.timestamp = [Timestamp::None, Timestamp::Time, Timestamp::Datetime][index]
             }
+            Self::DebugView => options.assistant.get_or_insert_default().view = index,
+            Self::DebugSend => options.assistant.get_or_insert_default().hex = index == 1,
+            Self::DebugEnding => options.assistant.get_or_insert_default().ending = index,
             Self::Backspace => options.backspace = [Backspace::Del, Backspace::Bs][index],
         }
     }
@@ -271,6 +289,8 @@ fn expired_input_is_discarded_before_transport_write() {
     assert!(rx.recv().unwrap().is_err());
 }
 pub enum Command {
+    Monitor(bool),
+    Packet(Vec<u8>, std::sync::Arc<std::sync::atomic::AtomicBool>),
     Checked(CheckedInput),
     Connect(Port),
     Start,
@@ -283,6 +303,12 @@ pub enum Command {
 }
 
 pub enum Event {
+    Wire(
+        Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+        Vec<u8>,
+        i64,
+        Instant,
+    ),
     Local(String, Option<crate::integration::Entry>),
     CursorPosition(flume::Sender<(usize, usize)>),
     Offer(crate::zmodem::Offer),
@@ -646,6 +672,36 @@ impl ActivePort {
         })
     }
 
+    fn send_packet(&mut self, bytes: &[u8]) -> io::Result<()> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::Devices::Communication::{
+                COMMTIMEOUTS, GetCommTimeouts, SetCommTimeouts,
+            };
+            let handle = self.io.as_raw_handle();
+            let mut old = COMMTIMEOUTS::default();
+            // Keep the reader's adaptive timeouts. Allow a full frame to drain at low baud rates.
+            if unsafe { GetCommTimeouts(handle, &mut old) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut send = old;
+            send.WriteTotalTimeoutConstant = 250;
+            send.WriteTotalTimeoutMultiplier =
+                12000u32.div_ceil(self.io.baud_rate().map_err(io::Error::from)?.max(1));
+            if unsafe { SetCommTimeouts(handle, &send) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let result = self.io.write_all(bytes);
+            if unsafe { SetCommTimeouts(handle, &old) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            result
+        }
+        #[cfg(not(windows))]
+        self.io.write_all(bytes)
+    }
+
     fn output(&mut self, bytes: &[u8]) -> Vec<u8> {
         decode_output(self.decoder.as_mut(), bytes)
     }
@@ -755,6 +811,33 @@ fn command(
     events: &Sender<Event>,
 ) -> Option<Event> {
     match request {
+        Command::Monitor(enabled) => {
+            if let Some(active) = port {
+                active.options.assistant = enabled.then(Default::default);
+            }
+            None
+        }
+        Command::Packet(bytes, cancel) => {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return None;
+            }
+            let active = port.as_mut()?;
+            if active.options.assistant.is_none() {
+                return None;
+            }
+            match active.send_packet(&bytes) {
+                Ok(()) => Some(Event::Wire(
+                    Some(cancel),
+                    bytes,
+                    chrono::Local::now().timestamp_millis(),
+                    Instant::now(),
+                )),
+                Err(err) => {
+                    *port = None;
+                    Some(Event::Failed(err.to_string()))
+                }
+            }
+        }
         Command::RetrySsh(_) | Command::Start | Command::Resize { .. } => None,
         Command::Connect(settings) => {
             *port = None;
@@ -899,6 +982,18 @@ fn run(requests: Receiver<Command>, events: Sender<Event>) {
             let event = match result {
                 Ok(0) => None,
                 Ok(count) => {
+                    if open.options.assistant.is_some()
+                        && events
+                            .send(Event::Wire(
+                                None,
+                                bytes[..count].to_vec(),
+                                chrono::Local::now().timestamp_millis(),
+                                Instant::now(),
+                            ))
+                            .is_err()
+                    {
+                        return;
+                    }
                     let output = open.output(&bytes[..count]);
                     (!output.is_empty()).then_some(Event::Read(output))
                 }
@@ -931,6 +1026,17 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
 
+    #[test]
+    fn debugger_profile_round_trip() {
+        let profile:crate::config::Profile=serde_json::from_str(r#"{"id":"raw","name":"Lab","kind":"serial","path":"COM3","baudRate":1500000,"assistant":{"hex":false,"presets":[{"name":"query","data":[0,255],"delay":20}]}}"#).unwrap();
+        let json = serde_json::to_value(profile).unwrap();
+        assert_eq!(
+            json["assistant"]["presets"][0]["data"],
+            serde_json::json!([0, 255])
+        );
+        assert_eq!(json["assistant"]["hex"], false);
+        assert_eq!(json["assistant"]["interval"], 1000);
+    }
     #[test]
     fn profile_serial_fields_match_the_legacy_format() {
         let fixture = r#"{"id":"id","name":"COM3","kind":"serial","path":"COM3","baudRate":1500000,"dataBits":5,"stopBits":1.5,"parity":"mark","flowControl":"hardware","newline":"CRLF","encoding":"gb18030","timestamp":"datetime","backspace":"BS","localEcho":true}"#;

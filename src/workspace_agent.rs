@@ -236,7 +236,7 @@ impl Workspace {
                 };
                 let mut view = json!({
                     "sessionId":s.control.id,"name":s.name,"type":kind,"address":address,
-                    "busy":s.job.is_some()||s.terminal.read(cx).transfer_busy()
+                    "busy":s.debug_busy()||s.job.is_some()||s.terminal.read(cx).transfer_busy()
                 });
                 if let Some(l) = &s.control.lease {
                     view["control"] = json!({"clientName":l.name,"expiresAt":l.expiry()});
@@ -268,7 +268,7 @@ impl Workspace {
             if s.control.lease.is_some() {
                 return Err("SESSION_OWNED: 会话已有智能体占用，请释放原控制权".into());
             }
-            if s.job.is_some() || s.terminal.read(cx).busy() {
+            if s.debug_busy() || s.job.is_some() || s.terminal.read(cx).busy() {
                 return Err("SESSION_BUSY: 自动化脚本或文件传输正在运行".into());
             }
             let mut lease = Lease {

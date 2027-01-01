@@ -13,6 +13,7 @@ impl ConnectionKind {
         tr(match self {
             Self::Ssh => "例如：开发服务器",
             Self::Serial => "例如：开发板 Console",
+            Self::Debug => "例如：传感器调试",
             Self::Local => "例如：项目 PowerShell",
         })
     }
@@ -332,14 +333,26 @@ impl Workspace {
                         .when(
                             matches!(
                                 menu,
-                                Menu::Serial(Field::Encoding | Field::Timestamp | Field::Backspace)
+                                Menu::Serial(
+                                    Field::Encoding
+                                        | Field::Timestamp
+                                        | Field::Backspace
+                                        | Field::DebugSend
+                                        | Field::DebugEnding
+                                )
                             ),
                             |el| el.bottom(px(39.)),
                         )
                         .when(
                             !matches!(
                                 menu,
-                                Menu::Serial(Field::Encoding | Field::Timestamp | Field::Backspace)
+                                Menu::Serial(
+                                    Field::Encoding
+                                        | Field::Timestamp
+                                        | Field::Backspace
+                                        | Field::DebugSend
+                                        | Field::DebugEnding
+                                )
                             ),
                             |el| el.top(px(39.)),
                         )
@@ -463,6 +476,59 @@ impl Workspace {
                         "字符编码",
                         self.select_box(d, Menu::Serial(Field::Encoding), cx),
                     )),
+            )
+    }
+    fn debug_fields(&self, d: &ConnectionDraft, cx: &Context<Self>) -> Div {
+        let pick = |f: Field| field(f.label(), self.select_box(d, Menu::Serial(f), cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(15.))
+            .flex_none()
+            .child(
+                row()
+                    .child(field(
+                        "串口",
+                        row()
+                            .gap_1()
+                            .child(self.select_box(d, Menu::Ports, cx))
+                            .child(action(
+                                "refresh",
+                                "",
+                                "RefreshCw",
+                                |v, _, cx| {
+                                    v.refresh_ports();
+                                    cx.notify()
+                                },
+                                cx,
+                            )),
+                    ))
+                    .child(field("波特率", self.select_box(d, Menu::Bauds, cx))),
+            )
+            .child(
+                row()
+                    .child(pick(Field::Data))
+                    .child(pick(Field::Stop))
+                    .child(pick(Field::Parity))
+                    .child(pick(Field::Flow)),
+            )
+            .child(
+                div()
+                    .border_t_1()
+                    .border_color(crate::themes::rgb(LINE))
+                    .pt_3()
+                    .font_weight(gpui_kit::FontWeight::BOLD)
+                    .child(tr("收发选项")),
+            )
+            .child(
+                row()
+                    .child(pick(Field::DebugView))
+                    .child(pick(Field::Encoding)),
+            )
+            .child(
+                row()
+                    .child(pick(Field::DebugSend))
+                    .child(pick(Field::DebugEnding)),
             )
     }
     fn serial_fields(&self, d: &ConnectionDraft, cx: &Context<Self>) -> Div {
@@ -624,18 +690,21 @@ impl Workspace {
         let serial = d.kind == ConnectionKind::Serial;
         let edit = d.profile_id.is_some();
         let height = match d.kind {
+            ConnectionKind::Debug if d.debug_only => 620.,
+            ConnectionKind::Debug => 704.,
             ConnectionKind::Serial => 770.,
             ConnectionKind::Ssh if !d.by_key => 719.,
             ConnectionKind::Local if d.shell != Shell::Wsl => 704.,
             _ => 790.,
         };
         let form = match d.kind {
+            ConnectionKind::Debug => self.debug_fields(d, cx),
             ConnectionKind::Serial => self.serial_fields(d, cx),
             ConnectionKind::Local => self.local_fields(d, cx),
             ConnectionKind::Ssh => self.ssh_fields(d, cx),
         };
         div()
-            .w(px(700.))
+            .w(px(if d.debug_only { 690. } else { 700. }))
             .capture_any_mouse_down(cx.listener(|v, _: &MouseDownEvent, _, cx| {
                 if v.menu.take().is_some() {
                     cx.notify();
@@ -655,26 +724,46 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .h(px(76.))
+                    .h(px(if d.debug_only { 72. } else { 76. }))
                     .flex_shrink_0()
                     .px(px(27.))
                     .bg(crate::themes::rgb(0x22231e))
+                    .children(d.debug_only.then(|| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(38.))
+                            .mr(px(10.))
+                            .rounded(px(8.))
+                            .bg(crate::themes::rgb(0x203d38))
+                            .child(icon("Activity", 22., 0x68ddbd))
+                    }))
                     .child(
                         div()
+                            .flex_1()
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            .child(
+                            .children((!d.debug_only).then(|| {
                                 div()
                                     .text_size(px(10.))
                                     .text_color(crate::themes::rgb(MUTED))
-                                    .child("CONNECTION"),
-                            )
+                                    .child("CONNECTION")
+                            }))
                             .child(
                                 div()
                                     .text_size(px(21.))
                                     .font_weight(gpui_kit::FontWeight::BOLD)
-                                    .child(tr(if edit { "编辑会话" } else { "新建连接" })),
+                                    .child(tr(if d.live.is_some() {
+                                        "串口设置"
+                                    } else if edit {
+                                        "编辑会话"
+                                    } else if d.kind == ConnectionKind::Debug {
+                                        "新建串口调试助手"
+                                    } else {
+                                        "新建连接"
+                                    })),
                             ),
                     )
                     .child(
@@ -691,14 +780,15 @@ impl Workspace {
                     .overflow_y_scroll()
                     .px(px(27.))
                     .when(serial, |s| s.pr(px(34.)))
-                    .pt(px(7.))
+                    .pt(px(if d.debug_only { 16. } else { 7. }))
                     .pb(px(16.))
                     .flex()
                     .flex_col()
-                    .child(
+                    .children((!d.debug_only).then(|| {
                         row()
-                            .gap(px(12.))
+                            .gap(px(8.))
                             .h(px(60.))
+                            .flex_none()
                             .mb(px(if d.kind == ConnectionKind::Local {
                                 27.
                             } else {
@@ -712,7 +802,13 @@ impl Workspace {
                                         ConnectionKind::Local,
                                         "Terminal",
                                         "本地终端",
-                                        "PowerShell / CMD / WSL",
+                                        "PowerShell / CMD",
+                                    ),
+                                    (
+                                        ConnectionKind::Debug,
+                                        "Activity",
+                                        "串口调试助手",
+                                        "HEX / ASCII",
                                     ),
                                 ]
                                 .into_iter()
@@ -720,14 +816,29 @@ impl Workspace {
                                 .map(
                                     |(i, (kind, glyph, title, desc))| {
                                         let active = d.kind == kind;
+                                        let desc = if crate::locale::is_english()
+                                            && kind == ConnectionKind::Serial
+                                        {
+                                            "Device"
+                                        } else {
+                                            tr(desc)
+                                        };
+                                        let title = if crate::locale::is_english()
+                                            && kind == ConnectionKind::Debug
+                                        {
+                                            "Serial Debug"
+                                        } else {
+                                            tr(title)
+                                        };
                                         let color = if active { GREEN } else { MUTED };
                                         div()
                                             .id(("protocol", i))
                                             .flex_1()
                                             .flex()
                                             .items_center()
-                                            .px(px(12.))
-                                            .gap(px(10.))
+                                            .px(px(6.))
+                                            .text_size(px(12.))
+                                            .gap(px(5.))
                                             .rounded(px(7.))
                                             .border_1()
                                             .border_color(crate::themes::rgb(if active {
@@ -742,7 +853,15 @@ impl Workspace {
                                             }))
                                             .cursor_pointer()
                                             .hover(|s| s.border_color(crate::themes::rgb(GREEN)))
-                                            .child(icon(glyph, 19., color))
+                                            .child(icon(
+                                                glyph,
+                                                16.,
+                                                if kind == ConnectionKind::Debug {
+                                                    0x68ddbd
+                                                } else {
+                                                    color
+                                                },
+                                            ))
                                             .child(
                                                 div()
                                                     .flex_1()
@@ -751,21 +870,27 @@ impl Workspace {
                                                     .child(
                                                         div()
                                                             .text_color(crate::themes::rgb(color))
-                                                            .child(tr(title)),
+                                                            .child(title),
                                                     )
                                                     .child(
                                                         div()
                                                             .text_color(crate::themes::rgb(MUTED))
                                                             .text_size(px(11.))
-                                                            .child(tr(desc)),
+                                                            .child(desc),
                                                     ),
                                             )
-                                            .children(active.then(|| icon("Check", 15., GREEN)))
+                                            .children(
+                                                (active && !crate::locale::is_english())
+                                                    .then(|| icon("Check", 13., GREEN)),
+                                            )
                                             .on_click(cx.listener(
                                                 move |v, _: &ClickEvent, w, cx| {
                                                     v.menu = None;
                                                     v.operation_error = None;
                                                     if let Some(d) = v.connection.as_mut() {
+                                                        if d.live.is_some() {
+                                                            return;
+                                                        }
                                                         d.kind = kind;
                                                         d.name.update(cx, |s, cx| {
                                                             s.set_placeholder(kind.example(), w, cx)
@@ -776,8 +901,8 @@ impl Workspace {
                                             ))
                                     },
                                 ),
-                            ),
-                    )
+                            )
+                    }))
                     .child(
                         row()
                             .mb(px(10.))
@@ -794,8 +919,13 @@ impl Workspace {
                             .gap_2()
                             .text_color(crate::themes::rgb(MUTED))
                             .text_size(px(11.))
-                            .child(icon("KeyRound", 14., GREEN))
-                            .child(tr(if d.kind == ConnectionKind::Local {
+                            .children(
+                                (d.kind != ConnectionKind::Debug)
+                                    .then(|| icon("KeyRound", 14., GREEN)),
+                            )
+                            .child(tr(if d.kind == ConnectionKind::Debug {
+                                "默认开启时间戳和自动滚动，连接后不会自动发送。"
+                            } else if d.kind == ConnectionKind::Local {
                                 "本地终端以当前 Windows 用户权限运行，不会请求管理员权限。"
                             } else {
                                 "连接参数保存在本机，密码不会写入普通配置文件。"
